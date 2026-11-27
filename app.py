@@ -13,7 +13,7 @@ from functools import wraps
 
 from flask import (
     Flask, render_template, request, redirect, url_for, session,
-    flash, jsonify, abort, g,
+    flash, jsonify, abort, g, Response,
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
@@ -355,6 +355,10 @@ CREATE TABLE IF NOT EXISTS meta (
 def init_db():
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     conn = get_db()
+    if IS_POSTGRES:
+        # Serialise schema creation so parallel gunicorn workers cannot race
+        # on CREATE TABLE / sequence creation. Released when conn closes.
+        conn.execute("SELECT pg_advisory_lock(918273644)")
     conn.executescript(SCHEMA)
     migrate(conn)
     conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('catalog_version', '1')")
@@ -373,8 +377,11 @@ def init_db():
     if conn.execute("SELECT COUNT(*) AS c FROM categories").fetchone()["c"] == 0:
         seed_categories(conn)
 
+    empty = conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"] == 0
     conn.commit()
     conn.close()
+    if empty:
+        seed_demo()
 
 
 def migrate(conn):
@@ -638,6 +645,12 @@ def merge_guest_cart(conn, user_id):
 
 
 # ================================================================ template filters / globals
+@app.route("/art/<name>.svg")
+def product_art(name):
+    title = re.sub(r"[^A-Za-z0-9 ]", "", name).strip() or "Pangani"
+    return Response(make_svg(title, title), mimetype="image/svg+xml")
+
+
 @app.template_global()
 def product_img(value):
     """Resolve a product image to a static URL.
@@ -661,6 +674,10 @@ def product_img(value):
         return img
     if img.startswith("images/"):
         return url_for("static", filename=img)
+    if img.endswith(".svg") and not os.path.exists(os.path.join(UPLOAD_DIR, img)):
+        # Generated art is not version-controlled; rebuild it on demand so a
+        # redeploy with an ephemeral disk never shows broken images.
+        return url_for("product_art", name=img[:-4])
     return url_for("static", filename="uploads/" + img)
 
 
@@ -2006,46 +2023,56 @@ SEED_IMAGES = {
 }
 
 
-def seed_demo():
+def seed_demo(force=False):
+    """Insert the Kenyan catalogue once.
+
+    Safe on every boot: an advisory lock plus a count check stops concurrent
+    gunicorn workers from seeding twice.
+    """
     conn = get_db()
-    cats = {r["slug"]: r["id"] for r in conn.execute("SELECT * FROM categories").fetchall()}
-    if conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"] > 0:
-        print("Products already exist — skipping seed.")
+    try:
+        if IS_POSTGRES:
+            conn.execute("SELECT pg_advisory_xact_lock(918273645)")
+        else:
+            conn.execute("BEGIN IMMEDIATE")
+        if not force and conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"] > 0:
+            conn.rollback()
+            print("Products already exist - skipping seed.")
+            return
+        cats = {r["slug"]: r["id"] for r in conn.execute("SELECT * FROM categories").fetchall()}
+        for name, brand, cslug, price, sale, stock, rating, rcount, sold, featured in SEED_PRODUCTS:
+            effective, discount = pricing_fields(price, sale)
+            fname = SEED_IMAGES.get(name)
+            if not fname:
+                fname = uuid.uuid4().hex + ".svg"
+                with open(os.path.join(UPLOAD_DIR, fname), "w") as fh:
+                    fh.write(make_svg(name, name))
+            conn.execute(
+                "INSERT INTO products (name, slug, brand, category_id, price, sale_price, "
+                "compare_at_price, effective_price, discount_pct, description, specs, image, stock, "
+                "rating_avg, rating_count, sold_count, is_featured, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, slugify(name) + "-" + uuid.uuid4().hex[:4], brand, cats.get(cslug),
+                 price, sale, price if sale else None, effective, discount,
+                 "{} - genuine stock, checked before dispatch. Ships from Nairobi within 24 hours.".format(name),
+                 json.dumps({"Brand": brand, "Warranty": "12 months", "Condition": "New"}),
+                 fname, stock, rating, rcount, sold, featured, now_ms(), now_ms()))
+        rows = conn.execute("SELECT id, price FROM products ORDER BY id LIMIT 4").fetchall()
+        for r in rows:
+            conn.execute(
+                "UPDATE products SET is_flash = 1, flash_price = ?, flash_ends_at = ?, flash_stock = 10 WHERE id = ?",
+                (round(r["price"] * 0.72, 0), now_ms() + 8 * 3600 * 1000, r["id"]))
+        conn.execute(
+            "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
+            "VALUES ('PANGA10', 'percent', 10, 2000, 1, 0)")
+        conn.execute(
+            "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
+            "VALUES ('FREESHIP', 'flat', 200, 0, 1, 0)")
+        bump_version(conn)
+        conn.commit()
+        print("Seeded {} products.".format(len(SEED_PRODUCTS)))
+    finally:
         conn.close()
-        return
-    for name, brand, cslug, price, sale, stock, rating, rcount, sold, featured in SEED_PRODUCTS:
-        effective, discount = pricing_fields(price, sale)
-        fname = SEED_IMAGES.get(name)
-        if not fname:
-            fname = uuid.uuid4().hex + ".svg"
-            with open(os.path.join(UPLOAD_DIR, fname), "w") as fh:
-                fh.write(make_svg(name, name))
-        conn.execute(
-            "INSERT INTO products (name, slug, brand, category_id, price, sale_price, "
-            "compare_at_price, effective_price, discount_pct, description, specs, image, stock, "
-            "rating_avg, rating_count, sold_count, is_featured, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (name, slugify(name) + "-" + uuid.uuid4().hex[:4], brand, cats.get(cslug),
-             price, sale, price if sale else None, effective, discount,
-             "{} — genuine stock, checked before dispatch. Ships from Nairobi within 24 hours.".format(name),
-             json.dumps({"Brand": brand, "Warranty": "12 months", "Condition": "New"}),
-             fname, stock, rating, rcount, sold, featured, now_ms(), now_ms()))
-    # a flash sale
-    rows = conn.execute("SELECT id, price FROM products ORDER BY id LIMIT 4").fetchall()
-    for r in rows:
-        conn.execute(
-            "UPDATE products SET is_flash = 1, flash_price = ?, flash_ends_at = ?, flash_stock = 10 WHERE id = ?",
-            (round(r["price"] * 0.72, 0), now_ms() + 8 * 3600 * 1000, r["id"]))
-    conn.execute(
-        "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
-        "VALUES ('PANGA10', 'percent', 10, 2000, 1, 0)")
-    conn.execute(
-        "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
-        "VALUES ('FREESHIP', 'flat', 200, 0, 1, 0)")
-    bump_version(conn)
-    conn.commit()
-    conn.close()
-    print("Seeded {} products.".format(len(SEED_PRODUCTS)))
 
 
 # ================================================================ errors
@@ -2063,6 +2090,6 @@ def not_found(_):
 if __name__ == "__main__":
     init_db()
     if "--seed" in sys.argv:
-        seed_demo()
+        seed_demo(force=True)
     print("Pillow: {}".format("on" if PIL_AVAILABLE else "off"))
     app.run(host="0.0.0.0", port=5000, threaded=True, debug=False)

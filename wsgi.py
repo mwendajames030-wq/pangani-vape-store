@@ -1,11 +1,10 @@
-"""WSGI entry point for gunicorn / waitress."""
-import os
+"""WSGI entry point for gunicorn / waitress.
 
-from app import app, init_db, seed_demo
+init_db() creates the schema and seeds the catalogue automatically when the
+products table is empty, so a fresh Postgres instance fills itself on boot.
+"""
+from app import app, init_db
 
 init_db()
-
-if os.environ.get("PANGA_SEED") == "1":
-    seed_demo()
 
 application = app
