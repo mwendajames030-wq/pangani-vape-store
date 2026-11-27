@@ -404,14 +404,19 @@ def init_db():
             "UPDATE admins SET {} WHERE id = ?".format(", ".join(fields)), tuple(params)
         )
 
-    if conn.execute("SELECT COUNT(*) AS c FROM categories").fetchone()["c"] == 0:
-        seed_categories(conn)
+    seed_categories(conn)  # idempotent: adds any new categories
 
-    empty = conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"] == 0
+    inserted, changed = ensure_catalog(conn)
+    conn.execute(
+        "DELETE FROM categories WHERE slug = 'vapes-liquids' "
+        "AND NOT EXISTS (SELECT 1 FROM products WHERE category_id = categories.id)"
+    )
+    if inserted:
+        seed_promos(conn)
+    elif changed:
+        bump_version(conn)
     conn.commit()
     conn.close()
-    if empty:
-        seed_demo()
 
 
 def migrate(conn):
@@ -436,7 +441,10 @@ def migrate(conn):
 
 
 DEFAULT_CATEGORIES = [
-    ("Vapes & Liquids", "vapes-liquids", "device"),
+    ("Disposable Vapes", "disposable-vapes", "device"),
+    ("Pod Systems", "pod-systems", "device"),
+    ("E-Liquids", "e-liquids", "device"),
+    ("Coils & Accessories", "coils-accessories", "device"),
     ("Phones & Tablets", "phones-tablets", "phone"),
     ("Electronics & Audio", "electronics-audio", "tv"),
     ("Computing", "computing", "laptop"),
@@ -1956,12 +1964,12 @@ font-size="17" letter-spacing="6" fill="#8a8578">PANGANI</text>
 
 SEED_PRODUCTS = [
     # name, brand, category slug, price, sale, stock, rating, reviews, sold, featured
-    ("Aurora Pod Kit 900mAh", "Aurora", "vapes-liquids", 4200, 3600, 24, 4.6, 218, 940, 1),
-    ("Midnight Tobacco 30ml", "Pangani House", "vapes-liquids", 1800, None, 60, 4.4, 133, 610, 0),
-    ("Gold Series Mesh Coils (5pk)", "Aurora", "vapes-liquids", 1200, 999, 8, 4.2, 76, 320, 0),
-    ("Onyx Disposable 6000 Puffs", "Onyx", "vapes-liquids", 900, 750, 0, 4.0, 54, 480, 0),
-    ("Vapour Craft RTA 24mm", "Vapour Craft", "vapes-liquids", 5600, 4900, 11, 4.7, 41, 160, 1),
-    ("Mango Ice 30ml", "Pangani House", "vapes-liquids", 1800, 1500, 40, 4.5, 92, 520, 0),
+    ("Aurora Pod Kit 900mAh", "Aurora", "pod-systems", 4200, 3600, 24, 4.6, 218, 940, 1),
+    ("Midnight Tobacco 30ml", "Pangani House", "e-liquids", 1800, None, 60, 4.4, 133, 610, 0),
+    ("Gold Series Mesh Coils (5pk)", "Aurora", "coils-accessories", 1200, 999, 8, 4.2, 76, 320, 0),
+    ("Onyx Disposable 6000 Puffs", "Onyx", "disposable-vapes", 900, 750, 0, 4.0, 54, 480, 0),
+    ("Vapour Craft RTA 24mm", "Vapour Craft", "coils-accessories", 5600, 4900, 11, 4.7, 41, 160, 1),
+    ("Mango Ice 30ml", "Pangani House", "e-liquids", 1800, 1500, 40, 4.5, 92, 520, 0),
 
     ("Samsung Galaxy A17 128GB", "Samsung", "phones-tablets", 21800, 19999, 14, 4.4, 1204, 3100, 1),
     ("Tecno Spark 30C 128GB", "Tecno", "phones-tablets", 15999, 14299, 22, 4.2, 866, 2400, 0),
@@ -2013,11 +2021,11 @@ SEED_PRODUCTS = [
     ("Yoga Mat 6mm Non-Slip", "Generic", "sports-outdoors", 1599, 1199, 40, 4.2, 610, 1400, 0),
 
     # ---- local photography line-up -------------------------------------
-    ("Elf Bar BC5000 5000 Puffs", "Elf Bar", "vapes-liquids", 3200, 2800, 36, 4.7, 642, 2100, 1),
-    ("Vuse Go 5000 Disposable", "Vuse", "vapes-liquids", 2600, 2300, 42, 4.5, 388, 1500, 0),
-    ("RELX Essential Pod Kit", "RELX", "vapes-liquids", 4200, 3500, 18, 4.6, 254, 720, 1),
-    ("Lost Mary BM5000 Disposable", "Lost Mary", "vapes-liquids", 2900, 2600, 30, 4.6, 411, 1300, 0),
-    ("Nasty Juice 60ml", "Nasty Juice", "vapes-liquids", 2400, 2200, 48, 4.5, 336, 1100, 0),
+    ("Elf Bar BC5000 5000 Puffs", "Elf Bar", "disposable-vapes", 3200, 2800, 36, 4.7, 642, 2100, 1),
+    ("Vuse Go 5000 Disposable", "Vuse", "disposable-vapes", 2600, 2300, 42, 4.5, 388, 1500, 0),
+    ("RELX Essential Pod Kit", "RELX", "pod-systems", 4200, 3500, 18, 4.6, 254, 720, 1),
+    ("Lost Mary BM5000 Disposable", "Lost Mary", "disposable-vapes", 2900, 2600, 30, 4.6, 411, 1300, 0),
+    ("Nasty Juice 60ml", "Nasty Juice", "e-liquids", 2400, 2200, 48, 4.5, 336, 1100, 0),
     ("Tecno Spark 20 256GB", "Tecno", "phones-tablets", 19999, 18999, 16, 4.3, 742, 1900, 1),
     ("Redmi Note 13 128GB", "Xiaomi", "phones-tablets", 26999, 24999, 12, 4.5, 1108, 2600, 1),
     ("JBL Go 3 Portable Speaker", "JBL", "electronics-audio", 6500, 5999, 22, 4.6, 588, 1450, 0),
@@ -2029,53 +2037,181 @@ SEED_PRODUCTS = [
     ("65W Multi-Port Fast Charger", "Generic", "electronics-audio", 1899, 1499, 64, 4.4, 1032, 2800, 0),
     ("Smart Watch Fit 2", "Generic", "electronics-audio", 4999, 4499, 33, 4.1, 476, 1100, 0),
     ("Signature Perfume 100ml", "Signature", "health-beauty", 7500, 6500, 21, 4.5, 302, 560, 0),
+    # ---- vape brands + flavours ----------------------------------------
+    ("Elf Bar BC5000 Blue Razz Ice", "Elf Bar", "disposable-vapes", 2800, 2500, 40, 4.7, 512, 1800, 1),
+    ("Elf Bar BC5000 Watermelon Ice", "Elf Bar", "disposable-vapes", 2800, 2500, 38, 4.6, 470, 1600, 0),
+    ("Elf Bar BC5000 Strawberry Kiwi", "Elf Bar", "disposable-vapes", 2800, 2500, 34, 4.5, 402, 1400, 0),
+    ("Vuse Go 5000 Mint Ice", "Vuse", "disposable-vapes", 2300, 2100, 45, 4.4, 288, 900, 0),
+    ("Vuse Go 5000 Blueberry", "Vuse", "disposable-vapes", 2300, 2100, 41, 4.4, 264, 850, 0),
+    ("Lost Mary BM5000 Cherry Cola", "Lost Mary", "disposable-vapes", 2600, 2400, 33, 4.5, 311, 1000, 0),
+    ("Lost Mary BM5000 Peach Mango", "Lost Mary", "disposable-vapes", 2600, 2400, 36, 4.6, 342, 1150, 0),
+    ("Crystal Bar 600 Blue Fusion", "Crystal Bar", "disposable-vapes", 1500, 1300, 60, 4.3, 588, 2400, 0),
+    ("SKE Crystal 6000 Watermelon", "SKE", "disposable-vapes", 2700, 2500, 28, 4.5, 219, 700, 0),
+    ("Hayati Pro Max 4000 Pink Lemonade", "Hayati", "disposable-vapes", 2400, 2200, 31, 4.4, 186, 620, 0),
+    ("Geek Bar Pulse 15000 Sour Apple", "Geek Bar", "disposable-vapes", 3200, 2999, 22, 4.6, 401, 980, 1),
+    ("Oxbar G8000 Grape Ice", "Oxbar", "disposable-vapes", 2900, 2700, 26, 4.3, 174, 540, 0),
+    ("RELX Pods Mango (2pc)", "RELX", "pod-systems", 1200, None, 70, 4.4, 265, 1300, 0),
+    ("Juul Device Kit", "JUUL", "pod-systems", 4500, 3999, 14, 4.2, 198, 480, 0),
+    ("Uwell Caliburn A3 Pod Kit", "Uwell", "pod-systems", 3800, 3500, 17, 4.6, 142, 390, 0),
+    ("Nasty Juice Cushman Mango 60ml", "Nasty Juice", "e-liquids", 2300, 2100, 44, 4.6, 322, 1200, 0),
+    ("Dinner Lady Lemon Tart 60ml", "Dinner Lady", "e-liquids", 2400, 2200, 37, 4.5, 287, 940, 0),
+    ("IVG Blue Raspberry 60ml", "IVG", "e-liquids", 2200, 2000, 52, 4.4, 351, 1500, 0),
+    ("Vampire Vape Heisenberg 60ml", "Vampire Vape", "e-liquids", 2300, 2100, 48, 4.5, 298, 1100, 0),
+    ("Pod Salt Mango Ice 20mg", "Pod Salt", "e-liquids", 1800, 1600, 58, 4.4, 412, 1900, 0),
+    ("Replacement Pod Cartridge (4pk)", "RELX", "coils-accessories", 1500, 1300, 64, 4.3, 208, 860, 0),
 ]
 
-# Products that use a real photo from static/images/ instead of generated art.
+
+# Every seeded product points at a real photo in static/images/.
 SEED_IMAGES = {
-    "Elf Bar BC5000 5000 Puffs": "images/elfbar.jpg",
-    "Vuse Go 5000 Disposable": "images/vuse.jpg",
-    "RELX Essential Pod Kit": "images/relx.jpg",
-    "Lost Mary BM5000 Disposable": "images/lostmary.jpg",
-    "Nasty Juice 60ml": "images/nasty_juice.jpg",
-    "Tecno Spark 20 256GB": "images/tecno.jpg",
-    "Redmi Note 13 128GB": "images/redmi.jpg",
-    "JBL Go 3 Portable Speaker": "images/jbl.jpg",
-    "Wireless Earbuds Pro": "images/earbuds.jpg",
+    'Aurora Pod Kit 900mAh': "images/aurora_pod.jpg",
+    'Midnight Tobacco 30ml': "images/midnight_tobacco.jpg",
+    'Gold Series Mesh Coils (5pk)': "images/mesh_coils.jpg",
+    'Onyx Disposable 6000 Puffs': "images/onyx.jpg",
+    'Vapour Craft RTA 24mm': "images/rta.jpg",
+    'Mango Ice 30ml': "images/mango_ice.jpg",
+    'Samsung Galaxy A17 128GB': "images/samsung_a17.jpg",
+    'Tecno Spark 30C 128GB': "images/tecno_spark30.jpg",
+    'Infinix Hot 60i 256GB': "images/infinix.jpg",
+    'Redmi A5 64GB': "images/redmi_a5.jpg",
+    'Apple iPhone 16 128GB': "images/iphone16.jpg",
+    'Oraimo 20000mAh Power Bank': "images/oraimo.jpg",
+    'Vision Plus 43" QLED Smart TV': "images/vision_tv.jpg",
+    'Hisense 2.1CH Soundbar 140W': "images/soundbar.jpg",
+    'JBL Go 4 Bluetooth Speaker': "images/jbl_go.jpg",
+    'Amtec 32" Android TV': "images/amtec_tv.jpg",
+    'Sony WH-CH520 Headphones': "images/sony_headphones.jpg",
+    'HP 15 Core i5 8GB/512GB': "images/hp_laptop.jpg",
+    'Lenovo IdeaPad Slim 3': "images/lenovo.jpg",
+    'Logitech M185 Wireless Mouse': "images/mouse.jpg",
+    'Sandisk 128GB Flash Drive': "images/flashdrive.jpg",
+    'Dell 24" IPS Monitor': "images/monitor.jpg",
+    '3-Tier Shoe Rack Organiser': "images/shoe_rack.jpg",
+    'Stainless Steel Dish Rack': "images/dish_rack.jpg",
+    '2L Vacuum Flask': "images/flask.jpg",
+    'Non-Stick Cookware Set 5pc': "images/cookware.jpg",
+    'Von 136L Double Door Fridge': "images/fridge.jpg",
+    'Hisense 7.5kg Twin Tub Washer': "images/washer.jpg",
+    'Ramtons Digital Microwave 20L': "images/microwave.jpg",
+    'Sonar 2L Electric Kettle': "images/kettle.jpg",
+    'Nivea UV Face Sunscreen SPF50': "images/sunscreen.jpg",
+    'Garnier Vitamin C Serum 30ml': "images/serum.jpg",
+    'Maybelline Matte Lipstick': "images/lipstick.jpg",
+    'Cotton Checked Boxers 6pc': "images/boxers.jpg",
+    "Men's Slim Fit Chinos": "images/chinos.jpg",
+    "Women's Canvas Tote Bag": "images/tote.jpg",
+    'PS5 DualSense Controller': "images/dualsense.jpg",
+    'Gaming Headset RGB 7.1': "images/headset.jpg",
+    'Rice 5kg Premium Pishori': "images/rice.jpg",
+    'Cooking Oil 3L Sunflower': "images/cooking_oil.jpg",
+    'Pampers Pants Junior 66pc': "images/diapers.jpg",
+    'Baby Stroller Foldable': "images/stroller.jpg",
+    'Adjustable Dumbbell Set 20kg': "images/dumbbell.jpg",
+    'Yoga Mat 6mm Non-Slip': "images/yoga_mat.jpg",
+    'Elf Bar BC5000 5000 Puffs': "images/elfbar.jpg",
+    'Vuse Go 5000 Disposable': "images/vuse.jpg",
+    'RELX Essential Pod Kit': "images/relx.jpg",
+    'Lost Mary BM5000 Disposable': "images/lostmary.jpg",
+    'Nasty Juice 60ml': "images/nasty_juice.jpg",
+    'Tecno Spark 20 256GB': "images/tecno.jpg",
+    'Redmi Note 13 128GB': "images/redmi.jpg",
+    'JBL Go 3 Portable Speaker': "images/jbl.jpg",
+    'Wireless Earbuds Pro': "images/earbuds.jpg",
     "Men's Casual Sneakers": "images/sneakers.jpg",
     "Women's Leather Handbag": "images/handbag.jpg",
-    "Ramtons Blender 1.5L": "images/blender.jpg",
-    "Bruhm 32-inch Smart TV": "images/tv.jpg",
-    "65W Multi-Port Fast Charger": "images/charger.jpg",
-    "Smart Watch Fit 2": "images/watch.jpg",
-    "Signature Perfume 100ml": "images/perfume.jpg",
-    "Oraimo 20000mAh Power Bank": "images/oraimo.jpg",
-    "Sonar 2L Electric Kettle": "images/kettle.jpg",
-    "Ramtons Digital Microwave 20L": "images/microwave.jpg",
-    "Von 136L Double Door Fridge": "images/fridge.jpg",
+    'Ramtons Blender 1.5L': "images/blender.jpg",
+    'Bruhm 32-inch Smart TV': "images/tv.jpg",
+    '65W Multi-Port Fast Charger': "images/charger.jpg",
+    'Smart Watch Fit 2': "images/watch.jpg",
+    'Signature Perfume 100ml': "images/perfume.jpg",
+    'Elf Bar BC5000 Blue Razz Ice': "images/elfbar.jpg",
+    'Elf Bar BC5000 Watermelon Ice': "images/elfbar.jpg",
+    'Elf Bar BC5000 Strawberry Kiwi': "images/elfbar.jpg",
+    'Vuse Go 5000 Mint Ice': "images/vuse.jpg",
+    'Vuse Go 5000 Blueberry': "images/vuse.jpg",
+    'Lost Mary BM5000 Cherry Cola': "images/lostmary.jpg",
+    'Lost Mary BM5000 Peach Mango': "images/lostmary.jpg",
+    'Crystal Bar 600 Blue Fusion': "images/onyx.jpg",
+    'SKE Crystal 6000 Watermelon': "images/onyx.jpg",
+    'Hayati Pro Max 4000 Pink Lemonade': "images/onyx.jpg",
+    'Geek Bar Pulse 15000 Sour Apple': "images/onyx.jpg",
+    'Oxbar G8000 Grape Ice': "images/onyx.jpg",
+    'RELX Pods Mango (2pc)': "images/relx.jpg",
+    'Juul Device Kit': "images/aurora_pod.jpg",
+    'Uwell Caliburn A3 Pod Kit': "images/rta.jpg",
+    'Nasty Juice Cushman Mango 60ml': "images/nasty_juice.jpg",
+    'Dinner Lady Lemon Tart 60ml': "images/midnight_tobacco.jpg",
+    'IVG Blue Raspberry 60ml': "images/midnight_tobacco.jpg",
+    'Vampire Vape Heisenberg 60ml': "images/mango_ice.jpg",
+    'Pod Salt Mango Ice 20mg': "images/mango_ice.jpg",
+    'Replacement Pod Cartridge (4pk)': "images/relx.jpg",
 }
 
 
-def seed_demo(force=False):
-    """Insert the Kenyan catalogue once.
+def make_svg(name, seed_text):
+    hue = sum(ord(c) for c in seed_text) % 360
+    initials = "".join(w[0] for w in name.split()[:2]).upper() or "P"
+    return """<svg xmlns="http://www.w3.org/2000/svg" width="600" height="750" viewBox="0 0 600 750">
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="hsl({hue},18%,12%)"/>
+<stop offset="1" stop-color="hsl({hue2},22%,6%)"/>
+</linearGradient>
+<radialGradient id="r" cx="0.3" cy="0.15" r="0.8">
+<stop offset="0" stop-color="#d4af37" stop-opacity="0.20"/>
+<stop offset="1" stop-color="#d4af37" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<rect width="600" height="750" fill="url(#g)"/>
+<rect width="600" height="750" fill="url(#r)"/>
+<g stroke="#d4af37" stroke-opacity="0.06" stroke-width="1">
+<path d="M-100 600 L700 100"/><path d="M-100 680 L700 180"/><path d="M-100 520 L700 20"/>
+</g>
+<circle cx="300" cy="330" r="118" fill="none" stroke="#d4af37" stroke-opacity="0.28" stroke-width="1.5"/>
+<text x="300" y="365" text-anchor="middle" font-family="Inter,Arial,sans-serif"
+font-size="96" font-weight="600" fill="#d4af37" fill-opacity="0.85">{initials}</text>
+<text x="300" y="640" text-anchor="middle" font-family="Inter,Arial,sans-serif"
+font-size="17" letter-spacing="6" fill="#8a8578">PANGANI</text>
+</svg>""".format(hue=hue, hue2=(hue + 24) % 360, initials=initials)
 
-    Safe on every boot: an advisory lock plus a count check stops concurrent
-    gunicorn workers from seeding twice.
+
+
+
+def seed_promos(conn):
+    rows = conn.execute("SELECT id, price FROM products ORDER BY id LIMIT 4").fetchall()
+    for r in rows:
+        conn.execute(
+            "UPDATE products SET is_flash = 1, flash_price = ?, flash_ends_at = ?, flash_stock = 10 WHERE id = ?",
+            (round(r["price"] * 0.72, 0), now_ms() + 8 * 3600 * 1000, r["id"]))
+    conn.execute(
+        "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
+        "VALUES ('PANGA10', 'percent', 10, 2000, 1, 0)")
+    conn.execute(
+        "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
+        "VALUES ('FREESHIP', 'flat', 200, 0, 1, 0)")
+    bump_version(conn)
+
+
+def ensure_catalog(conn):
+    """Reconcile the database with SEED_PRODUCTS.
+
+    Adds products that do not exist yet, attaches a real photo when the row
+    still carries generated SVG art, and moves vapes into the new
+    sub-categories. Returns (inserted, changed).
     """
-    conn = get_db()
-    try:
-        if IS_POSTGRES:
-            conn.execute("SELECT pg_advisory_xact_lock(918273645)")
-        else:
-            conn.execute("BEGIN IMMEDIATE")
-        if not force and conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"] > 0:
-            conn.rollback()
-            print("Products already exist - skipping seed.")
-            return
-        cats = {r["slug"]: r["id"] for r in conn.execute("SELECT * FROM categories").fetchall()}
-        for name, brand, cslug, price, sale, stock, rating, rcount, sold, featured in SEED_PRODUCTS:
+    cats = {r["slug"]: r["id"] for r in conn.execute("SELECT id, slug FROM categories").fetchall()}
+    old_vape = cats.get("vapes-liquids")
+    inserted = changed = 0
+
+    for name, brand, cslug, price, sale, stock, rating, rcount, sold, featured in SEED_PRODUCTS:
+        row = conn.execute(
+            "SELECT id, image, category_id FROM products WHERE name = ?", (name,)
+        ).fetchone()
+        img = SEED_IMAGES.get(name)
+
+        if row is None:
             effective, discount = pricing_fields(price, sale)
-            fname = SEED_IMAGES.get(name)
+            fname = img
             if not fname:
                 fname = uuid.uuid4().hex + ".svg"
                 with open(os.path.join(UPLOAD_DIR, fname), "w") as fh:
@@ -2090,20 +2226,49 @@ def seed_demo(force=False):
                  "{} - genuine stock, checked before dispatch. Ships from Nairobi within 24 hours.".format(name),
                  json.dumps({"Brand": brand, "Warranty": "12 months", "Condition": "New"}),
                  fname, stock, rating, rcount, sold, featured, now_ms(), now_ms()))
-        rows = conn.execute("SELECT id, price FROM products ORDER BY id LIMIT 4").fetchall()
-        for r in rows:
+            inserted += 1
+            changed += 1
+            continue
+
+        fields, params = [], []
+        current = row["image"] or ""
+        if img and (not current or current.endswith(".svg")):
+            fields.append("image = ?")
+            params.append(img)
+        target = cats.get(cslug)
+        if target and (
+            row["category_id"] is None
+            or (old_vape and row["category_id"] == old_vape and cslug != "vapes-liquids")
+        ):
+            fields.append("category_id = ?")
+            params.append(target)
+        if fields:
+            fields.append("updated_at = ?")
+            params.append(now_ms())
+            params.append(row["id"])
             conn.execute(
-                "UPDATE products SET is_flash = 1, flash_price = ?, flash_ends_at = ?, flash_stock = 10 WHERE id = ?",
-                (round(r["price"] * 0.72, 0), now_ms() + 8 * 3600 * 1000, r["id"]))
-        conn.execute(
-            "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
-            "VALUES ('PANGA10', 'percent', 10, 2000, 1, 0)")
-        conn.execute(
-            "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
-            "VALUES ('FREESHIP', 'flat', 200, 0, 1, 0)")
-        bump_version(conn)
+                "UPDATE products SET {} WHERE id = ?".format(", ".join(fields)), tuple(params)
+            )
+            changed += 1
+
+    return inserted, changed
+
+
+def seed_demo(force=False):
+    """Reconcile the catalogue once, under a lock so workers cannot race."""
+    conn = get_db()
+    try:
+        if IS_POSTGRES:
+            conn.execute("SELECT pg_advisory_xact_lock(918273645)")
+        else:
+            conn.execute("BEGIN IMMEDIATE")
+        inserted, changed = ensure_catalog(conn)
+        if inserted or force:
+            seed_promos(conn)
+        elif changed:
+            bump_version(conn)
         conn.commit()
-        print("Seeded {} products.".format(len(SEED_PRODUCTS)))
+        print("Catalogue ready: {} products ({} added).".format(len(SEED_PRODUCTS), inserted))
     finally:
         conn.close()
 
