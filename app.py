@@ -36,7 +36,13 @@ DB_PATH = os.environ.get("PANGA_DB", os.path.join(APP_DIR, "store.db"))
 UPLOAD_DIR = os.environ.get("PANGA_UPLOADS", os.path.join(APP_DIR, "static", "uploads"))
 
 ADMIN_USERNAME = os.environ.get("PANGA_ADMIN_USER", "admin")
-ADMIN_PASSWORD = os.environ.get("PANGA_ADMIN_PASSWORD", "PanganiAdmin2026!")
+ADMIN_EMAIL = os.environ.get("PANGA_ADMIN_EMAIL", "admin@pangani.com")
+ADMIN_PASSWORD = (
+    os.environ.get("PANGA_ADMIN_PASSWORD")
+    or os.environ.get("ADMIN_PASSWORD")
+    or "PanganiAdmin2026!"
+)
+ADMIN_PASSWORD_SET = bool(os.environ.get("PANGA_ADMIN_PASSWORD") or os.environ.get("ADMIN_PASSWORD"))
 
 SHIPPING_FEE = 200
 FREE_SHIPPING_OVER = 5000
@@ -227,7 +233,9 @@ CREATE TABLE IF NOT EXISTS products (
 CREATE TABLE IF NOT EXISTS admins (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT UNIQUE NOT NULL,
-    password TEXT NOT NULL
+    password TEXT NOT NULL,
+    email    TEXT,
+    is_admin INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS users (
@@ -352,6 +360,19 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 
+def ensure_admin_columns(conn):
+    """Add email / is_admin to admins created by older versions."""
+    if IS_POSTGRES:
+        conn.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS email TEXT")
+        conn.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS is_admin INTEGER NOT NULL DEFAULT 1")
+        return
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(admins)")}
+    if "email" not in cols:
+        conn.execute("ALTER TABLE admins ADD COLUMN email TEXT")
+    if "is_admin" not in cols:
+        conn.execute("ALTER TABLE admins ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 1")
+
+
 def init_db():
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     conn = get_db()
@@ -363,15 +384,24 @@ def init_db():
     migrate(conn)
     conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('catalog_version', '1')")
 
-    if conn.execute("SELECT 1 FROM admins WHERE username = ?", (ADMIN_USERNAME,)).fetchone() is None:
+    ensure_admin_columns(conn)
+    admin = conn.execute("SELECT * FROM admins WHERE username = ?", (ADMIN_USERNAME,)).fetchone()
+    if admin is None:
+        admin = conn.execute("SELECT * FROM admins WHERE email = ?", (ADMIN_EMAIL,)).fetchone()
+    if admin is None:
         conn.execute(
-            "INSERT OR IGNORE INTO admins (username, password) VALUES (?, ?)",
-            (ADMIN_USERNAME, generate_password_hash(ADMIN_PASSWORD)),
+            "INSERT INTO admins (username, password, email, is_admin) VALUES (?, ?, ?, 1)",
+            (ADMIN_USERNAME, generate_password_hash(ADMIN_PASSWORD), ADMIN_EMAIL),
         )
-    elif os.environ.get("PANGA_ADMIN_PASSWORD"):
+    else:
+        fields = ["email = ?", "is_admin = 1"]
+        params = [ADMIN_EMAIL]
+        if ADMIN_PASSWORD_SET:
+            fields.append("password = ?")
+            params.append(generate_password_hash(ADMIN_PASSWORD))
+        params.append(admin["id"])
         conn.execute(
-            "UPDATE admins SET password = ? WHERE username = ?",
-            (generate_password_hash(ADMIN_PASSWORD), ADMIN_USERNAME),
+            "UPDATE admins SET {} WHERE id = ?".format(", ".join(fields)), tuple(params)
         )
 
     if conn.execute("SELECT COUNT(*) AS c FROM categories").fetchone()["c"] == 0:
@@ -1537,14 +1567,17 @@ def admin_login():
         elif not check_captcha(request.form.get("captcha", "").strip()):
             error = "Incorrect CAPTCHA answer. Try again."
         else:
-            username = request.form.get("username", "").strip()
+            login = request.form.get("username", "").strip()
             password = request.form.get("password", "")
             conn = get_db()
-            row = conn.execute("SELECT * FROM admins WHERE username = ?", (username,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM admins WHERE username = ? OR LOWER(email) = ?",
+                (login, login.lower()),
+            ).fetchone()
             conn.close()
             if row and check_password_hash(row["password"], password):
                 session["logged_in"] = True
-                session["admin_name"] = username
+                session["admin_name"] = row["username"]
                 return redirect(url_for("admin"))
             error = "Invalid credentials."
     if not session.get("logged_in"):
