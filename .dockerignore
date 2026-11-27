@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+store.db
+store.db-wal
+store.db-shm
+server.log
+tunnel.log
+domain.log
+tunnel.url
+.git/
+.venv/

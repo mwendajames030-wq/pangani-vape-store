@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_macros.html" import product_card %}
+{% block title %}My Account — Pangani Market{% endblock %}
+
+{% block content %}
+<h1 class="page-title">My Account</h1>
+
+<div class="account-layout">
+  {% include "account/_nav.html" %}
+
+  <div class="account-main">
+    <div class="stat-grid">
+      <div class="stat-card">
+        <span class="stat-label">Orders</span>
+        <strong class="stat-value">{{ orders|length }}</strong>
+        <a class="gold-link small" href="{{ url_for('account_orders') }}">View all</a>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Wishlist</span>
+        <strong class="stat-value">{{ wishlist|length }}</strong>
+        <a class="gold-link small" href="{{ url_for('account_wishlist') }}">View all</a>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Member since</span>
+        <strong class="stat-value">{{ me['created_at']|dshort }}</strong>
+        <span class="dim small">Pangani Market</span>
+      </div>
+    </div>
+
+    <section class="panel">
+      <div class="panel-head-row">
+        <h2 class="panel-title">Recent Orders</h2>
+        <a class="gold-link small" href="{{ url_for('account_orders') }}">All orders</a>
+      </div>
+      {% if orders %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Order</th><th>Date</th><th>Total</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            {% for o in orders %}
+            <tr>
+              <td class="mono">{{ o['code'] }}</td>
+              <td>{{ o['created_at']|dshort }}</td>
+              <td>{{ o['total']|money }}</td>
+              <td><span class="status-pill status-{{ o['status'] }}">{{ o['status']|capitalize }}</span></td>
+              <td><a class="gold-link" href="{{ url_for('order_view', code=o['code']) }}">View</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="dim">No orders yet. <a class="gold-link" href="{{ url_for('search') }}">Start shopping</a>.</p>
+      {% endif %}
+    </section>
+
+    {% if wishlist %}
+    <section class="section">
+      <div class="panel-head-row">
+        <h2 class="panel-title">Saved Items</h2>
+        <a class="gold-link small" href="{{ url_for('account_wishlist') }}">View all</a>
+      </div>
+      <div class="rail">
+        {% for p in wishlist[:6] %}{{ product_card(p) }}{% endfor %}
+      </div>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

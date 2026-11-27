@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}My Addresses — Pangani Market{% endblock %}
+
+{% block content %}
+<h1 class="page-title">My Addresses</h1>
+
+<div class="account-layout">
+  {% include "account/_nav.html" %}
+
+  <div class="account-main">
+    <div class="two-col">
+      <section class="panel">
+        <h2 class="panel-title">Saved Addresses</h2>
+        {% if addresses %}
+          {% for a in addresses %}
+          <div class="addr-card">
+            <div>
+              <p><strong>{{ a['label'] or 'Address' }}</strong>
+                 {% if a['is_default'] %}<span class="badge badge-in">Default</span>{% endif %}</p>
+              <p class="dim">{{ a['full_name'] }} · {{ a['phone'] }}</p>
+              <p class="dim">{{ a['street'] }}, {{ a['city'] }} {{ a['county'] }}</p>
+            </div>
+            <form method="post" action="{{ url_for('address_delete', address_id=a['id']) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="link-btn danger" type="submit">Delete</button>
+            </form>
+          </div>
+          {% endfor %}
+        {% else %}
+          <p class="dim">No addresses saved yet.</p>
+        {% endif %}
+      </section>
+
+      <form class="panel form" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <h2 class="panel-title">Add Address</h2>
+
+        <label class="field">
+          <span class="field-label">Label</span>
+          <input class="input" type="text" name="label" placeholder="Home, Office…">
+        </label>
+        <label class="field">
+          <span class="field-label">Full name</span>
+          <input class="input" type="text" name="full_name" required>
+        </label>
+        <label class="field">
+          <span class="field-label">Phone</span>
+          <input class="input" type="tel" name="phone" required>
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">County</span>
+            <input class="input" type="text" name="county">
+          </label>
+          <label class="field">
+            <span class="field-label">City</span>
+            <input class="input" type="text" name="city">
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">Street</span>
+          <input class="input" type="text" name="street" required>
+        </label>
+        <button class="btn btn-gold btn-block" type="submit">Save address</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

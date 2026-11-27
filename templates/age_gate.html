@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Age Verification — Pangani Market{% endblock %}
+
+{% block content %}
+<div class="age-gate">
+  <div class="age-card panel">
+    <span class="age-badge">18+</span>
+    <h1 class="auth-title">{{ cat['name'] }} is age-restricted</h1>
+    <p class="dim">
+      This category contains nicotine and vaping products intended for adults only.
+      You must be 18 or older to enter.
+    </p>
+    <form method="post" action="{{ url_for('age_confirm') }}" class="age-actions">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <button class="btn btn-gold btn-lg" type="submit" name="confirm" value="yes">I am 18 or older</button>
+      <a class="btn btn-ghost btn-lg" href="{{ url_for('index') }}">Take me back</a>
+    </form>
+    <p class="summary-note">By entering you confirm you are of legal age in Kenya.</p>
+  </div>
+</div>
+{% endblock %}

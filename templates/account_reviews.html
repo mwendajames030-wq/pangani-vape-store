@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import stars %}
+{% block title %}My Reviews — Pangani Market{% endblock %}
+
+{% block content %}
+<h1 class="page-title">My Reviews</h1>
+
+<div class="account-layout">
+  {% include "account/_nav.html" %}
+
+  <div class="account-main">
+    <section class="panel">
+      {% if reviews %}
+        {% for r in reviews %}
+        <article class="review">
+          <div class="review-head">
+            <a class="gold-link" href="{{ url_for('product_detail', product_id=r['product_id']) }}">{{ r['product_name'] }}</a>
+            {{ stars(r['rating']) }}
+            <span class="dim">{{ r['created_at']|dshort }}</span>
+          </div>
+          {% if r['title'] %}<p class="review-title">{{ r['title'] }}</p>{% endif %}
+          {% if r['body'] %}<p class="review-body">{{ r['body'] }}</p>{% endif %}
+        </article>
+        {% endfor %}
+      {% else %}
+        <p class="dim">You haven't written any reviews yet.</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,48 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Categories — Pangani Admin{% endblock %}
+{% block heading %}Categories{% endblock %}
+{% block subheading %}{{ categories|length }} categories{% endblock %}
+
+{% block content %}
+<div class="admin-cols admin-cols-form">
+  <section class="panel">
+    <h2 class="panel-title">All Categories</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Name</th><th>Slug</th><th>Products</th><th></th></tr></thead>
+        <tbody>
+          {% for c in categories %}
+          <tr>
+            <td class="cell-strong">{{ c['name'] }}</td>
+            <td class="mono dim">{{ c['slug'] }}</td>
+            <td>{{ c['product_count'] }}</td>
+            <td class="cell-actions">
+              <a class="gold-link" href="{{ url_for('category', slug=c['slug']) }}" target="_blank">View</a>
+              <form method="post" action="{{ url_for('admin_category_delete', category_id=c['id']) }}"
+                    onsubmit="return confirm('Delete category? Products will be unassigned.')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="link-btn danger" type="submit">Delete</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <form class="panel form" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <h2 class="panel-title">Add Category</h2>
+    <label class="field">
+      <span class="field-label">Name</span>
+      <input class="input" type="text" name="name" required placeholder="e.g. Kitchenware">
+    </label>
+    <label class="field">
+      <span class="field-label">Icon key (optional)</span>
+      <input class="input" type="text" name="icon" placeholder="tag">
+    </label>
+    <button class="btn btn-gold btn-block" type="submit">Create category</button>
+  </form>
+</div>
+{% endblock %}

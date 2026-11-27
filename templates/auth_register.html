@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Create Account — Pangani Market{% endblock %}
+
+{% block content %}
+
+<div class="auth-layout">
+  <div class="auth-aside">
+    <h2>Join Pangani.</h2>
+    <p>One account for the whole marketplace — orders, addresses, wishlists and reviews.</p>
+    <ul class="auth-list">
+      <li>Faster checkout with saved addresses</li>
+      <li>Track every delivery from your account</li>
+      <li>Save products you love</li>
+    </ul>
+  </div>
+
+  <form class="auth-card panel" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <h1 class="auth-title">Create Account</h1>
+    <p class="dim small">Already registered? <a class="gold-link" href="{{ url_for('login') }}">Sign in</a></p>
+
+    <label class="field">
+      <span class="field-label">Full name</span>
+      <input class="input" type="text" name="name" required autofocus
+             value="{{ form.get('name', '') }}">
+    </label>
+
+    <label class="field">
+      <span class="field-label">Email</span>
+      <input class="input" type="email" name="email" required
+             value="{{ form.get('email', '') }}">
+    </label>
+
+    <label class="field">
+      <span class="field-label">Phone (optional)</span>
+      <input class="input" type="tel" name="phone" placeholder="07xx xxx xxx"
+             value="{{ form.get('phone', '') }}">
+    </label>
+
+    <div class="field-row">
+      <label class="field">
+        <span class="field-label">Password</span>
+        <input class="input" type="password" name="password" required minlength="6">
+      </label>
+      <label class="field">
+        <span class="field-label">Confirm</span>
+        <input class="input" type="password" name="confirm" required minlength="6">
+      </label>
+    </div>
+
+    <button class="btn btn-gold btn-block btn-lg" type="submit">Create Account</button>
+    <p class="auth-foot small dim">By joining you agree to our terms of sale.</p>
+  </form>
+</div>
+
+{% endblock %}

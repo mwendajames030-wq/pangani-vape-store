@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% from "_macros.html" import product_card, stars, price %}
+{% block title %}Pangani Market — Shop Everything in Kenya{% endblock %}
+
+{% block content %}
+
+<section class="home-top">
+  <div class="hero-carousel" id="hero">
+    <div class="hero-slide is-active" style="--h1:#171207;--h2:#050505">
+      <div class="hero-copy">
+        <span class="hero-kicker">Pangani Market</span>
+        <h1>Everything you need.<br><span class="gold-text">Delivered.</span></h1>
+        <p>Phones, appliances, fashion, groceries and more — genuine stock, priced honestly.</p>
+        <a class="btn btn-gold" href="{{ url_for('search') }}">Start shopping</a>
+      </div>
+      <div class="hero-art">
+        <span class="art-ring"></span><span class="art-ring art-ring-2"></span>
+        <span class="art-letter">P</span>
+      </div>
+    </div>
+
+    <div class="hero-slide" style="--h1:#0a1220;--h2:#050505">
+      <div class="hero-copy">
+        <span class="hero-kicker">Flash Sale · Live now</span>
+        <h1>Up to 70% off.<br><span class="gold-text">Today only.</span></h1>
+        <p>Limited stock, refreshed every few hours. When it's gone, it's gone.</p>
+        <a class="btn btn-gold" href="{{ url_for('flash_sales') }}">See flash deals</a>
+      </div>
+      <div class="hero-art hero-art-b">
+        <span class="art-ring"></span><span class="art-ring art-ring-2"></span>
+        <span class="art-letter">%</span>
+      </div>
+    </div>
+
+    <div class="hero-slide" style="--h1:#140a0a;--h2:#050505">
+      <div class="hero-copy">
+        <span class="hero-kicker">Free delivery</span>
+        <h1>Orders over {{ free_over|money }}<br><span class="gold-text">ship free.</span></h1>
+        <p>Same-day within Nairobi, next-day countrywide. Pay on delivery available.</p>
+        <a class="btn btn-gold" href="{{ url_for('search') }}">Browse catalog</a>
+      </div>
+      <div class="hero-art hero-art-c">
+        <span class="art-ring"></span><span class="art-ring art-ring-2"></span>
+        <span class="art-letter">✓</span>
+      </div>
+    </div>
+
+    <div class="hero-dots" id="hero-dots">
+      <button class="is-active" aria-label="Slide 1"></button>
+      <button aria-label="Slide 2"></button>
+      <button aria-label="Slide 3"></button>
+    </div>
+  </div>
+
+  <aside class="hero-side">
+    <a class="side-tile side-tile-a" href="{{ url_for('category', slug='phones-tablets') }}">
+      <div>
+        <span class="side-kicker">Phones &amp; Tablets</span>
+        <strong>From {{ 9499|money }}</strong>
+        <span class="side-link">Shop now →</span>
+      </div>
+      <span class="side-glyph">4G</span>
+    </a>
+    <a class="side-tile side-tile-b" href="{{ url_for('category', slug='appliances') }}">
+      <div>
+        <span class="side-kicker">Home Appliances</span>
+        <strong>Save up to 40%</strong>
+        <span class="side-link">Shop now →</span>
+      </div>
+      <span class="side-glyph">⌂</span>
+    </a>
+  </aside>
+</section>
+
+<section class="cat-rail">
+  {% for c in categories %}
+    <a class="cat-pill" href="{{ url_for('category', slug=c['slug']) }}">
+      <span class="cat-pill-ico">{{ c['name'][0] }}</span>
+      <span class="cat-pill-name">{{ c['name'] }}</span>
+    </a>
+  {% endfor %}
+</section>
+
+{% if flash_products %}
+<section class="section">
+  <div class="section-head">
+    <div class="section-title-wrap">
+      <h2 class="section-title">Flash Sales <span class="live-dot"></span></h2>
+      <p class="section-sub">Limited quantities. Ends when the clock hits zero.</p>
+    </div>
+    <div class="countdown" data-end="{{ flash_end }}">
+      <span class="cd-cell"><b data-cd="h">00</b><i>h</i></span>
+      <span class="cd-cell"><b data-cd="m">00</b><i>m</i></span>
+      <span class="cd-cell"><b data-cd="s">00</b><i>s</i></span>
+    </div>
+    <a class="see-all" href="{{ url_for('flash_sales') }}">See all →</a>
+  </div>
+  <div class="rail">
+    {% for p in flash_products %}{{ product_card(p) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="promo-strip">
+  <div class="promo-card">
+    <span class="promo-ico">%</span>
+    <div><strong>PANGA10</strong><span>10% off orders over {{ 2000|money }}</span></div>
+  </div>
+  <div class="promo-card">
+    <span class="promo-ico">→</span>
+    <div><strong>FREESHIP</strong><span>Free delivery, any order</span></div>
+  </div>
+  <div class="promo-card">
+    <span class="promo-ico">✓</span>
+    <div><strong>Pay on Delivery</strong><span>Check before you pay</span></div>
+  </div>
+</section>
+
+{% if top %}
+<section class="section">
+  <div class="section-head">
+    <div class="section-title-wrap">
+      <h2 class="section-title">Top Selling</h2>
+      <p class="section-sub">What Kenya is buying this week</p>
+    </div>
+    <a class="see-all" href="{{ url_for('search', sort='popularity') }}">See all →</a>
+  </div>
+  <div class="rail">
+    {% for p in top %}{{ product_card(p) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if featured %}
+<section class="section">
+  <div class="section-head">
+    <div class="section-title-wrap">
+      <h2 class="section-title">Official Store Picks</h2>
+      <p class="section-sub">Hand-checked, warranty-backed</p>
+    </div>
+  </div>
+  <div class="grid">
+    {% for p in featured %}{{ product_card(p) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if new %}
+<section class="section">
+  <div class="section-head">
+    <div class="section-title-wrap">
+      <h2 class="section-title">New Arrivals</h2>
+      <p class="section-sub">Fresh stock, just landed</p>
+    </div>
+    <a class="see-all" href="{{ url_for('search', sort='newest') }}">See all →</a>
+  </div>
+  <div class="rail">
+    {% for p in new %}{{ product_card(p) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if recently %}
+<section class="section">
+  <div class="section-head">
+    <div class="section-title-wrap">
+      <h2 class="section-title">Pick Up Where You Left Off</h2>
+      <p class="section-sub">Recently viewed</p>
+    </div>
+  </div>
+  <div class="rail">
+    {% for p in recently %}{{ product_card(p) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="trust-row">
+  <div class="trust-item"><svg><use href="#i-truck"/></svg><div><strong>Fast Delivery</strong><span>Nairobi same-day</span></div></div>
+  <div class="trust-item"><svg><use href="#i-shield"/></svg><div><strong>Genuine Stock</strong><span>Checked before dispatch</span></div></div>
+  <div class="trust-item"><svg><use href="#i-cart"/></svg><div><strong>Pay on Delivery</strong><span>Cash or M-Pesa</span></div></div>
+  <div class="trust-item"><svg><use href="#i-heart"/></svg><div><strong>7-Day Returns</strong><span>No-hassle policy</span></div></div>
+</section>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var slides = document.querySelectorAll('.hero-slide');
+  var dots = document.querySelectorAll('#hero-dots button');
+  var i = 0, timer;
+  function show(n) {
+    i = (n + slides.length) % slides.length;
+    slides.forEach(function (s, k) { s.classList.toggle('is-active', k === i); });
+    dots.forEach(function (d, k) { d.classList.toggle('is-active', k === i); });
+  }
+  function start() { timer = setInterval(function () { show(i + 1); }, 6000); }
+  dots.forEach(function (d, k) { d.addEventListener('click', function () { clearInterval(timer); show(k); start(); }); });
+  if (slides.length) start();
+
+  document.querySelectorAll('.countdown').forEach(function (el) {
+    var end = parseInt(el.dataset.end, 10);
+    var h = el.querySelector('[data-cd="h"]'), m = el.querySelector('[data-cd="m"]'), s = el.querySelector('[data-cd="s"]');
+    function tick() {
+      var left = Math.max(0, end - Date.now());
+      var sec = Math.floor(left / 1000);
+      h.textContent = String(Math.floor(sec / 3600)).padStart(2, '0');
+      m.textContent = String(Math.floor(sec % 3600 / 60)).padStart(2, '0');
+      s.textContent = String(sec % 60).padStart(2, '0');
+    }
+    tick(); setInterval(tick, 1000);
+  });
+})();
+</script>
+{% endblock %}

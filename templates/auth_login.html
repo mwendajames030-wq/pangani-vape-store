@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Sign In — Pangani Market{% endblock %}
+
+{% block content %}
+
+<div class="auth-layout">
+  <div class="auth-aside">
+    <h2>Welcome back.</h2>
+    <p>Sign in to track orders, save items and check out faster.</p>
+    <ul class="auth-list">
+      <li>Order tracking in real time</li>
+      <li>Saved addresses and wishlists</li>
+      <li>Member-only flash deals</li>
+    </ul>
+  </div>
+
+  <form class="auth-card panel" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ next }}">
+
+    <h1 class="auth-title">Sign In</h1>
+    <p class="dim small">New here? <a class="gold-link" href="{{ url_for('register') }}">Create an account</a></p>
+
+    <label class="field">
+      <span class="field-label">Email</span>
+      <input class="input" type="email" name="email" required autofocus>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Password</span>
+      <input class="input" type="password" name="password" required>
+    </label>
+
+    <button class="btn btn-gold btn-block btn-lg" type="submit">Sign In</button>
+
+    <p class="auth-foot">
+      <a href="{{ url_for('track') }}">Track an order</a>
+      <span>·</span>
+      <a href="{{ url_for('admin_login') }}">Admin</a>
+    </p>
+  </form>
+</div>
+
+{% endblock %}

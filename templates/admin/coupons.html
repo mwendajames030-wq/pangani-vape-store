@@ -1,0 +1,66 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Coupons — Pangani Admin{% endblock %}
+{% block heading %}Coupons{% endblock %}
+{% block subheading %}{{ coupons|length }} codes{% endblock %}
+
+{% block content %}
+<div class="admin-cols admin-cols-form">
+  <section class="panel">
+    <h2 class="panel-title">All Coupons</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Code</th><th>Type</th><th>Value</th><th>Min. spend</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {% for c in coupons %}
+          <tr>
+            <td class="mono cell-strong">{{ c['code'] }}</td>
+            <td>{{ c['kind']|capitalize }}</td>
+            <td>{{ c['value'] }}{{ '%' if c['kind'] == 'percent' else '' }}</td>
+            <td>{{ c['min_subtotal']|money }}</td>
+            <td>
+              {% if c['active'] %}<span class="badge badge-in">Active</span>
+              {% else %}<span class="badge badge-out">Off</span>{% endif %}
+            </td>
+            <td>
+              <form method="post" action="{{ url_for('admin_coupon_toggle', coupon_id=c['id']) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="link-btn" type="submit">{{ 'Disable' if c['active'] else 'Enable' }}</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="dim">No coupons yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <form class="panel form" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <h2 class="panel-title">Create Coupon</h2>
+    <label class="field">
+      <span class="field-label">Code</span>
+      <input class="input mono" type="text" name="code" required placeholder="PANGA10">
+    </label>
+    <div class="field-row">
+      <label class="field">
+        <span class="field-label">Type</span>
+        <select class="input" name="kind">
+          <option value="percent">Percent off</option>
+          <option value="flat">Flat amount</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field-label">Value</span>
+        <input class="input" type="number" name="value" min="1" step="1" required>
+      </label>
+    </div>
+    <label class="field">
+      <span class="field-label">Minimum spend (KSh)</span>
+      <input class="input" type="number" name="min_subtotal" min="0" step="1" value="0">
+    </label>
+    <button class="btn btn-gold btn-block" type="submit">Save coupon</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,109 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Dashboard — Pangani Admin{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+{% block subheading %}Store performance at a glance{% endblock %}
+{% block actions %}
+  <a class="btn btn-gold" href="{{ url_for('admin_product_new') }}">+ New Product</a>
+{% endblock %}
+
+{% block content %}
+
+<div class="stat-grid stat-grid-admin">
+  <div class="stat-card">
+    <span class="stat-label">Revenue</span>
+    <strong class="stat-value">{{ stats.revenue|money }}</strong>
+    <span class="dim small">Excluding cancelled</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Orders</span>
+    <strong class="stat-value">{{ stats.orders }}</strong>
+    <span class="dim small">{{ stats.pending }} awaiting action</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Products</span>
+    <strong class="stat-value">{{ stats.products }}</strong>
+    <span class="dim small">{{ stats.low_stock }} low stock</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Customers</span>
+    <strong class="stat-value">{{ stats.customers }}</strong>
+    <span class="dim small">Registered accounts</span>
+  </div>
+</div>
+
+<div class="admin-cols">
+  <section class="panel">
+    <div class="panel-head-row">
+      <h2 class="panel-title">Recent Orders</h2>
+      <a class="gold-link small" href="{{ url_for('admin_orders') }}">All orders</a>
+    </div>
+    {% if recent_orders %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {% for o in recent_orders %}
+          <tr>
+            <td class="mono">{{ o['code'] }}</td>
+            <td>{{ o['full_name'] }}</td>
+            <td>{{ o['total']|money }}</td>
+            <td><span class="status-pill status-{{ o['status'] }}">{{ o['status']|capitalize }}</span></td>
+            <td><a class="gold-link" href="{{ url_for('admin_order', order_id=o['id']) }}">Open</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="dim">No orders yet.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <div class="panel-head-row">
+      <h2 class="panel-title">Low Stock</h2>
+      <a class="gold-link small" href="{{ url_for('admin_products') }}">Inventory</a>
+    </div>
+    {% if low_stock %}
+      {% for p in low_stock %}
+      <div class="mini-item">
+        <div class="mini-thumb">
+          {% if p.image %}<img src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="">
+          {% else %}<span>{{ p.name[0]|upper }}</span>{% endif %}
+        </div>
+        <div class="mini-info">
+          <p>{{ p.name }}</p>
+          <span class="dim">{{ p.effective_price|money }}</span>
+        </div>
+        <span class="badge {{ 'badge-out' if p.stock <= 0 else 'badge-low' }}">{{ p.stock }} left</span>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p class="dim">Stock levels healthy.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="panel">
+  <div class="panel-head-row">
+    <h2 class="panel-title">Best Sellers</h2>
+  </div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Product</th><th>Price</th><th>Sold</th><th>Stock</th><th></th></tr></thead>
+      <tbody>
+        {% for p in top %}
+        <tr>
+          <td>{{ p.name }}</td>
+          <td>{{ p.effective_price|money }}</td>
+          <td>{{ p.sold_count }}</td>
+          <td>{{ p.stock }}</td>
+          <td><a class="gold-link" href="{{ url_for('admin_product_edit', product_id=p.id) }}">Edit</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% endblock %}

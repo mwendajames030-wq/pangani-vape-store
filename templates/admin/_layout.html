@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Admin — Pangani Market{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="admin-body">
+
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></symbol>
+  <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2l2.4 11h10L20 7H6"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+</svg>
+
+<aside class="admin-side">
+  <a class="wordmark admin-wordmark" href="{{ url_for('admin') }}">
+    <span class="mark">P</span>
+    <span class="wordmark-text">Pangani<em>Admin</em></span>
+  </a>
+
+  <nav class="admin-nav">
+    <a class="{{ 'is-active' if active == 'dashboard' }}" href="{{ url_for('admin') }}">Dashboard</a>
+    <a class="{{ 'is-active' if active == 'products' }}" href="{{ url_for('admin_products') }}">Products</a>
+    <a class="{{ 'is-active' if active == 'orders' }}" href="{{ url_for('admin_orders') }}">Orders</a>
+    <a class="{{ 'is-active' if active == 'categories' }}" href="{{ url_for('admin_categories') }}">Categories</a>
+    <a class="{{ 'is-active' if active == 'customers' }}" href="{{ url_for('admin_customers') }}">Customers</a>
+    <a class="{{ 'is-active' if active == 'reviews' }}" href="{{ url_for('admin_reviews') }}">Reviews</a>
+    <a class="{{ 'is-active' if active == 'coupons' }}" href="{{ url_for('admin_coupons') }}">Coupons</a>
+  </nav>
+
+  <div class="admin-side-foot">
+    <a href="{{ url_for('index') }}" target="_blank">View storefront ↗</a>
+    <a class="danger" href="{{ url_for('admin_logout') }}">Sign Out</a>
+  </div>
+</aside>
+
+<div class="admin-shell">
+  <header class="admin-top">
+    <div>
+      <h1 class="admin-title">{% block heading %}Admin{% endblock %}</h1>
+      <p class="dim small">{% block subheading %}{% endblock %}</p>
+    </div>
+    <div class="admin-actions">{% block actions %}{% endblock %}</div>
+  </header>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <div class="flash-stack">
+        {% for category, message in messages %}
+          <div class="flash flash-{{ category }}">{{ message }}
+            <button class="flash-close" onclick="this.parentNode.remove()">✕</button>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+
+  <main class="admin-content">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

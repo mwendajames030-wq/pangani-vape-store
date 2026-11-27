@@ -1,0 +1,31 @@
+{% extends "admin/_layout.html" %}
+{% from "_macros.html" import stars %}
+{% block title %}Reviews — Pangani Admin{% endblock %}
+{% block heading %}Reviews{% endblock %}
+{% block subheading %}{{ reviews|length }} published{% endblock %}
+
+{% block content %}
+<section class="panel">
+  {% if reviews %}
+    {% for r in reviews %}
+    <article class="review admin-review">
+      <div class="review-head">
+        <strong>{{ r['author'] }}</strong>
+        {{ stars(r['rating']) }}
+        <span class="dim">{{ r['created_at']|dt }}</span>
+        <span class="review-prod">{{ r['product_name'] }}</span>
+        <form method="post" action="{{ url_for('admin_review_delete', review_id=r['id']) }}"
+              onsubmit="return confirm('Delete this review?')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="link-btn danger" type="submit">Delete</button>
+        </form>
+      </div>
+      {% if r['title'] %}<p class="review-title">{{ r['title'] }}</p>{% endif %}
+      {% if r['body'] %}<p class="review-body">{{ r['body'] }}</p>{% endif %}
+    </article>
+    {% endfor %}
+  {% else %}
+    <p class="dim">No reviews yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

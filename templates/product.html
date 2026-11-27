@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+{% from "_macros.html" import product_card, stars, price %}
+{% block title %}{{ p.name }} — Pangani Market{% endblock %}
+
+{% block content %}
+
+<nav class="breadcrumb">
+  <a href="{{ url_for('index') }}">Home</a>
+  <svg><use href="#i-chev"/></svg>
+  {% if p.category_slug %}
+    <a href="{{ url_for('category', slug=p.category_slug) }}">{{ p.category_name }}</a>
+    <svg><use href="#i-chev"/></svg>
+  {% endif %}
+  <span>{{ p.name }}</span>
+</nav>
+
+<section class="pdp">
+  <div class="pdp-media">
+    <div class="pdp-stage">
+      {% if p.image %}
+        <img id="pdp-image" src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="{{ p.name }}">
+      {% else %}
+        <div class="ph ph-lg">{{ p.name[0]|upper }}</div>
+      {% endif %}
+      {% if p.flash_active %}<span class="ribbon ribbon-flash ribbon-lg">Flash Sale</span>
+      {% elif p.discount_pct %}<span class="ribbon ribbon-lg">-{{ p.discount_pct }}%</span>{% endif %}
+    </div>
+    <div class="pdp-thumbs">
+      {% for i in range(3) %}
+      <button class="pdp-thumb {{ 'is-active' if i == 0 }}" aria-label="View {{ i + 1 }}">
+        {% if p.image %}
+          <img src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="">
+        {% else %}
+          <span>{{ p.name[0]|upper }}</span>
+        {% endif %}
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="pdp-info">
+    {% if p.brand %}<p class="pdp-brand">{{ p.brand }}</p>{% endif %}
+    <h1 class="pdp-title">{{ p.name }}</h1>
+
+    <div class="pdp-meta">
+      {{ stars(p.rating_avg, p.rating_count) }}
+      <span class="pdp-sep">·</span>
+      <span class="pdp-sold">{{ p.sold_count }} sold</span>
+      {% if p.brand %}<span class="pdp-sep">·</span><span>Brand: {{ p.brand }}</span>{% endif %}
+    </div>
+
+    <div class="pdp-price">
+      {{ price(p, true) }}
+      {% if p.flash_active %}<span class="flash-tag">Flash price</span>{% endif %}
+    </div>
+
+    <p class="pdp-stock">
+      {% if p.sold_out %}<span class="badge badge-out">Out of stock</span>
+      {% elif p.low_stock %}<span class="badge badge-low">Only {{ p.stock }} left — order soon</span>
+      {% else %}<span class="badge badge-in">In stock</span>{% endif %}
+    </p>
+
+    {% if not p.sold_out %}
+    <form class="pdp-buy" method="post" action="{{ url_for('cart_add', product_id=p.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ url_for('cart') }}">
+      <div class="qty">
+        <button type="button" class="qty-btn" data-step="-1">−</button>
+        <input class="qty-input" type="number" name="qty" value="1" min="1" max="{{ p.stock }}">
+        <button type="button" class="qty-btn" data-step="1">+</button>
+      </div>
+      <button class="btn btn-gold btn-lg" type="submit">
+        <svg><use href="#i-cart"/></svg> Add to Cart
+      </button>
+    </form>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('wishlist_toggle', product_id=p.id) }}" class="pdp-wish">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn btn-ghost" type="submit">
+        <svg><use href="#i-heart"/></svg> {{ 'Saved' if wishlisted else 'Save for later' }}
+      </button>
+    </form>
+
+    <div class="pdp-delivery">
+      <div class="del-row">
+        <svg><use href="#i-truck"/></svg>
+        <div>
+          <strong>Delivery</strong>
+          <span>Nairobi same-day · Countrywide 1–3 days</span>
+        </div>
+      </div>
+      <div class="del-row">
+        <svg><use href="#i-shield"/></svg>
+        <div>
+          <strong>Returns</strong>
+          <span>7-day free returns on unused items</span>
+        </div>
+      </div>
+      <div class="del-row">
+        <svg><use href="#i-cart"/></svg>
+        <div>
+          <strong>Payment</strong>
+          <span>M-Pesa, card or cash on delivery</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="seller-card">
+      <div>
+        <p class="seller-label">Sold by</p>
+        <p class="seller-name">Pangani Official Store</p>
+      </div>
+      <span class="seller-score">98% positive</span>
+    </div>
+  </div>
+</section>
+
+{% if p.description or specs %}
+<section class="section pdp-section">
+  <h2 class="section-title">Product Details</h2>
+  <div class="pdp-details">
+    <p class="pdp-desc">{{ p.description or '' }}</p>
+    {% if specs %}
+    <table class="spec-table">
+      {% for k, v in specs %}
+      <tr><th>{{ k }}</th><td>{{ v }}</td></tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
+<section class="section pdp-section">
+  <div class="section-head">
+    <div class="section-title-wrap">
+      <h2 class="section-title">Ratings &amp; Reviews</h2>
+      <p class="section-sub">{{ p.rating_count }} verified ratings</p>
+    </div>
+  </div>
+
+  <div class="reviews">
+    <div class="review-summary">
+      <div class="review-score">
+        <span class="big-score">{{ '%.1f'|format(p.rating_avg) }}</span>
+        {{ stars(p.rating_avg) }}
+        <span class="dim">out of 5</span>
+      </div>
+      <div class="review-bars">
+        {% for n in [5, 4, 3, 2, 1] %}
+          {% set c = dist[n] %}
+          {% set pct = (c / p.rating_count * 100) if p.rating_count else 0 %}
+          <div class="bar-row">
+            <span>{{ n }}</span>
+            <div class="bar"><i style="width: {{ pct }}%"></i></div>
+            <span class="dim">{{ c }}</span>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="review-form-wrap">
+      {% if me %}
+      <form class="form review-form" method="post" action="{{ url_for('review_add', product_id=p.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <h3>Write a review</h3>
+        <div class="star-picker">
+          {% for n in [5, 4, 3, 2, 1] %}
+          <label><input type="radio" name="rating" value="{{ n }}" required><span>{{ n }} ★</span></label>
+          {% endfor %}
+        </div>
+        <input class="input" type="text" name="title" placeholder="Title (optional)" maxlength="120">
+        <textarea class="input textarea" name="body" rows="3" placeholder="What did you think?" maxlength="1000"></textarea>
+        <button class="btn btn-gold" type="submit">Publish review</button>
+      </form>
+      {% else %}
+      <div class="review-cta">
+        <p>Sign in to rate this product.</p>
+        <a class="btn btn-ghost" href="{{ url_for('login', next=request.path) }}">Sign in</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if reviews %}
+  <div class="review-list">
+    {% for r in reviews %}
+    <article class="review">
+      <div class="review-head">
+        <strong>{{ r.author }}</strong>
+        {{ stars(r.rating) }}
+        <span class="dim">{{ r.created_at|dshort }}</span>
+      </div>
+      {% if r.title %}<p class="review-title">{{ r.title }}</p>{% endif %}
+      {% if r.body %}<p class="review-body">{{ r.body }}</p>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="dim">No written reviews yet.</p>
+  {% endif %}
+</section>
+
+{% if related %}
+<section class="section">
+  <div class="section-head">
+    <div class="section-title-wrap"><h2 class="section-title">You may also like</h2></div>
+  </div>
+  <div class="rail">
+    {% for r in related %}{{ product_card(r) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('.qty-btn').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var input = b.parentNode.querySelector('.qty-input');
+    var v = parseInt(input.value || '1', 10) + parseInt(b.dataset.step, 10);
+    var max = parseInt(input.max || '99', 10);
+    input.value = Math.max(1, Math.min(v, max));
+  });
+});
+</script>
+{% endblock %}

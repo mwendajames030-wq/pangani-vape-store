@@ -1,0 +1,1873 @@
+import os
+import re
+import sys
+import json
+import time
+import hmac
+import uuid
+import random
+import sqlite3
+import secrets
+
+from functools import wraps
+
+from flask import (
+    Flask, render_template, request, redirect, url_for, session,
+    flash, jsonify, abort, g,
+)
+from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
+
+try:
+    from PIL import Image
+    PIL_AVAILABLE = True
+except ImportError:
+    PIL_AVAILABLE = False
+
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.environ.get("PANGA_DB", os.path.join(APP_DIR, "store.db"))
+UPLOAD_DIR = os.environ.get("PANGA_UPLOADS", os.path.join(APP_DIR, "static", "uploads"))
+
+ADMIN_USERNAME = os.environ.get("PANGA_ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("PANGA_ADMIN_PASSWORD", "PanganiAdmin2026!")
+
+SHIPPING_FEE = 200
+FREE_SHIPPING_OVER = 5000
+PAGE_SIZE = 12
+
+ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+IMAGE_SIGNATURES = {
+    "png": [b"\x89PNG\r\n\x1a\n"],
+    "jpg": [b"\xff\xd8\xff"],
+    "jpeg": [b"\xff\xd8\xff"],
+    "gif": [b"GIF87a", b"GIF89a"],
+    "webp": [b"RIFF"],
+}
+
+ORDER_STATUSES = ["placed", "processing", "packed", "shipped", "delivered", "cancelled"]
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("PANGA_SECRET", "pangani-vape-dev-secret-change-me")
+app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+
+# ================================================================ database
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def slugify(text):
+    text = re.sub(r"[^a-zA-Z0-9]+", "-", (text or "").lower()).strip("-")
+    return text or uuid.uuid4().hex[:8]
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS categories (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    slug       TEXT UNIQUE NOT NULL,
+    parent_id  INTEGER,
+    icon       TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS products (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT NOT NULL,
+    slug             TEXT,
+    brand            TEXT,
+    category_id      INTEGER,
+    price            REAL NOT NULL,
+    sale_price       REAL,
+    compare_at_price REAL,
+    effective_price  REAL NOT NULL DEFAULT 0,
+    discount_pct     INTEGER NOT NULL DEFAULT 0,
+    description      TEXT,
+    specs            TEXT,
+    image            TEXT,
+    stock            INTEGER NOT NULL DEFAULT 0,
+    rating_avg       REAL NOT NULL DEFAULT 0,
+    rating_count     INTEGER NOT NULL DEFAULT 0,
+    sold_count       INTEGER NOT NULL DEFAULT 0,
+    is_featured      INTEGER NOT NULL DEFAULT 0,
+    is_flash         INTEGER NOT NULL DEFAULT 0,
+    flash_price      REAL,
+    flash_ends_at    INTEGER NOT NULL DEFAULT 0,
+    flash_stock      INTEGER NOT NULL DEFAULT 0,
+    created_at       INTEGER NOT NULL DEFAULT 0,
+    updated_at       INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS admins (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    password TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    email      TEXT UNIQUE NOT NULL,
+    password   TEXT NOT NULL,
+    phone      TEXT,
+    created_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS addresses (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    label      TEXT,
+    full_name  TEXT NOT NULL,
+    phone      TEXT NOT NULL,
+    county     TEXT,
+    city       TEXT,
+    street     TEXT,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS cart_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER,
+    session_key TEXT,
+    product_id  INTEGER NOT NULL,
+    qty         INTEGER NOT NULL DEFAULT 1,
+    created_at  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    code           TEXT UNIQUE NOT NULL,
+    user_id        INTEGER,
+    email          TEXT NOT NULL,
+    full_name      TEXT NOT NULL,
+    phone          TEXT NOT NULL,
+    county         TEXT,
+    city           TEXT,
+    street         TEXT,
+    subtotal       REAL NOT NULL DEFAULT 0,
+    shipping       REAL NOT NULL DEFAULT 0,
+    discount       REAL NOT NULL DEFAULT 0,
+    total          REAL NOT NULL DEFAULT 0,
+    payment_method TEXT NOT NULL DEFAULT 'cod',
+    status         TEXT NOT NULL DEFAULT 'placed',
+    note           TEXT,
+    created_at     INTEGER NOT NULL DEFAULT 0,
+    updated_at     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS order_items (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id   INTEGER NOT NULL,
+    product_id INTEGER,
+    name       TEXT NOT NULL,
+    image      TEXT,
+    unit_price REAL NOT NULL,
+    qty        INTEGER NOT NULL,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS order_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id   INTEGER NOT NULL,
+    status     TEXT NOT NULL,
+    note       TEXT,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS wishlist (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (user_id, product_id)
+);
+
+CREATE TABLE IF NOT EXISTS reviews (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    user_id    INTEGER,
+    author     TEXT NOT NULL,
+    rating     INTEGER NOT NULL,
+    title      TEXT,
+    body       TEXT,
+    created_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS coupons (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    code         TEXT UNIQUE NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'percent',
+    value        REAL NOT NULL,
+    min_subtotal REAL NOT NULL DEFAULT 0,
+    active       INTEGER NOT NULL DEFAULT 1,
+    expires_at   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS newsletter (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    email      TEXT UNIQUE NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS price_history (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    old_price  REAL,
+    new_price  REAL,
+    changed_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+def init_db():
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    conn = get_db()
+    conn.executescript(SCHEMA)
+    migrate(conn)
+    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('catalog_version', '1')")
+
+    if conn.execute("SELECT 1 FROM admins WHERE username = ?", (ADMIN_USERNAME,)).fetchone() is None:
+        conn.execute(
+            "INSERT OR IGNORE INTO admins (username, password) VALUES (?, ?)",
+            (ADMIN_USERNAME, generate_password_hash(ADMIN_PASSWORD)),
+        )
+    elif os.environ.get("PANGA_ADMIN_PASSWORD"):
+        conn.execute(
+            "UPDATE admins SET password = ? WHERE username = ?",
+            (generate_password_hash(ADMIN_PASSWORD), ADMIN_USERNAME),
+        )
+
+    if conn.execute("SELECT COUNT(*) AS c FROM categories").fetchone()["c"] == 0:
+        seed_categories(conn)
+
+    conn.commit()
+    conn.close()
+
+
+def migrate(conn):
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(products)")}
+    additions = [
+        ("slug", "TEXT"), ("brand", "TEXT"), ("category_id", "INTEGER"),
+        ("effective_price", "REAL NOT NULL DEFAULT 0"), ("discount_pct", "INTEGER NOT NULL DEFAULT 0"),
+        ("specs", "TEXT"), ("image", "TEXT"), ("stock", "INTEGER NOT NULL DEFAULT 0"),
+        ("rating_avg", "REAL NOT NULL DEFAULT 0"), ("rating_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("sold_count", "INTEGER NOT NULL DEFAULT 0"), ("is_featured", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_flash", "INTEGER NOT NULL DEFAULT 0"), ("flash_price", "REAL"),
+        ("flash_ends_at", "INTEGER NOT NULL DEFAULT 0"), ("flash_stock", "INTEGER NOT NULL DEFAULT 0"),
+        ("created_at", "INTEGER NOT NULL DEFAULT 0"), ("updated_at", "INTEGER NOT NULL DEFAULT 0"),
+        ("sale_price", "REAL"), ("compare_at_price", "REAL"),
+    ]
+    for name, ddl in additions:
+        if name not in cols:
+            conn.execute("ALTER TABLE products ADD COLUMN {} {}".format(name, ddl))
+    conn.execute("UPDATE products SET effective_price = COALESCE(sale_price, price) WHERE effective_price = 0")
+
+
+DEFAULT_CATEGORIES = [
+    ("Vapes & Liquids", "vapes-liquids", "device"),
+    ("Phones & Tablets", "phones-tablets", "phone"),
+    ("Electronics & Audio", "electronics-audio", "tv"),
+    ("Computing", "computing", "laptop"),
+    ("Home & Office", "home-office", "home"),
+    ("Appliances", "appliances", "fridge"),
+    ("Health & Beauty", "health-beauty", "beauty"),
+    ("Fashion", "fashion", "shirt"),
+    ("Gaming", "gaming", "game"),
+    ("Supermarket", "supermarket", "basket"),
+    ("Baby Products", "baby-products", "baby"),
+    ("Sports & Outdoors", "sports-outdoors", "ball"),
+]
+
+
+def seed_categories(conn):
+    for i, (name, slug, icon) in enumerate(DEFAULT_CATEGORIES):
+        conn.execute(
+            "INSERT OR IGNORE INTO categories (name, slug, icon, sort_order) VALUES (?, ?, ?, ?)",
+            (name, slug, icon, i),
+        )
+
+
+def bump_version(conn):
+    conn.execute("UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'catalog_version'")
+
+
+def catalog_version(conn):
+    row = conn.execute("SELECT value FROM meta WHERE key = 'catalog_version'").fetchone()
+    return int(row["value"]) if row else 1
+
+
+# ================================================================ pricing / view model
+def pricing_fields(price, sale_price):
+    price = float(price or 0)
+    sale = float(sale_price) if sale_price not in (None, "", 0) else None
+    if sale is not None and 0 <= sale < price:
+        effective = sale
+        discount = int(round((1 - sale / price) * 100)) if price > 0 else 0
+    else:
+        effective = price
+        discount = 0
+    return effective, discount
+
+
+def decorate(row):
+    p = dict(row)
+    base = float(p.get("price") or 0)
+    effective = float(p.get("effective_price") or 0) or base
+
+    compare = p.get("compare_at_price")
+    compare = float(compare) if compare else None
+    if compare is None and effective < base:
+        compare = base
+
+    flash_active = False
+    fp = p.get("flash_price")
+    if p.get("is_flash") and fp and int(p.get("flash_ends_at") or 0) > now_ms():
+        fp = float(fp)
+        if fp < effective:
+            effective = fp
+            flash_active = True
+            compare = compare or base
+
+    discount = int(round((1 - effective / base) * 100)) if base > 0 and effective < base else 0
+
+    stock = int(p.get("stock") or 0)
+    p["base_price"] = base
+    p["effective_price"] = effective
+    p["compare_at_price"] = compare if compare and compare > effective else None
+    p["discount_pct"] = discount
+    p["flash_active"] = flash_active
+    p["on_sale"] = effective < base
+    p["stock"] = stock
+    p["in_stock"] = stock > 0
+    p["low_stock"] = 0 < stock <= 5
+    p["sold_out"] = stock <= 0
+    p["rating_avg"] = float(p.get("rating_avg") or 0)
+    p["rating_count"] = int(p.get("rating_count") or 0)
+    return p
+
+
+def fetch_products(conn, where="", params=(), order="p.id DESC", limit=None, offset=0):
+    sql = "SELECT p.*, c.name AS category_name, c.slug AS category_slug FROM products p " \
+          "LEFT JOIN categories c ON c.id = p.category_id"
+    if where:
+        sql += " WHERE " + where
+    sql += " ORDER BY " + order
+    if limit:
+        sql += " LIMIT ? OFFSET ?"
+        params = tuple(params) + (limit, offset)
+    return [decorate(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def get_product(conn, product_id):
+    row = conn.execute(
+        "SELECT p.*, c.name AS category_name, c.slug AS category_slug FROM products p "
+        "LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ?", (product_id,)
+    ).fetchone()
+    return decorate(row) if row else None
+
+
+def get_categories(conn):
+    return conn.execute("SELECT * FROM categories ORDER BY sort_order, name").fetchall()
+
+
+# ================================================================ csrf
+def csrf_token():
+    token = session.get("_csrf")
+    if not token:
+        token = secrets.token_hex(16)
+        session["_csrf"] = token
+    return token
+
+
+def check_csrf():
+    sent = request.form.get("csrf_token", "")
+    real = session.get("_csrf", "")
+    return bool(sent) and bool(real) and hmac.compare_digest(sent, real)
+
+
+def safe_next(value, fallback):
+    if value and value.startswith("/") and not value.startswith("//"):
+        return value
+    return fallback
+
+
+AGE_RESTRICTED = {"vapes-liquids"}
+
+
+# ================================================================ auth helpers
+def current_user():
+    if "user_id" not in session:
+        return None
+    if getattr(g, "_user", "unset") == "unset":
+        conn = get_db()
+        g._user = conn.execute("SELECT * FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+        conn.close()
+    return g._user
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not current_user():
+            flash("Sign in to continue.", "error")
+            return redirect(url_for("login", next=request.path))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def admin_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not session.get("logged_in"):
+            flash("Please sign in to continue.", "error")
+            return redirect(url_for("admin_login"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def session_key():
+    if "cart_key" not in session:
+        session["cart_key"] = uuid.uuid4().hex
+    return session["cart_key"]
+
+
+# ================================================================ cart
+def cart_rows(conn):
+    user = current_user()
+    if user:
+        rows = conn.execute(
+            "SELECT ci.id AS item_id, ci.qty, p.* FROM cart_items ci "
+            "JOIN products p ON p.id = ci.product_id WHERE ci.user_id = ? ORDER BY ci.id DESC",
+            (user["id"],),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT ci.id AS item_id, ci.qty, p.* FROM cart_items ci "
+            "JOIN products p ON p.id = ci.product_id WHERE ci.session_key = ? ORDER BY ci.id DESC",
+            (session_key(),),
+        ).fetchall()
+    items = []
+    for r in rows:
+        p = decorate(r)
+        p["item_id"] = r["item_id"]
+        p["qty"] = int(r["qty"])
+        p["line_total"] = round(p["effective_price"] * p["qty"], 2)
+        items.append(p)
+    return items
+
+
+def cart_totals(items):
+    subtotal = round(sum(i["line_total"] for i in items), 2)
+    shipping = 0 if subtotal == 0 or subtotal >= FREE_SHIPPING_OVER else SHIPPING_FEE
+    discount = 0.0
+    coupon = session.get("coupon")
+    if coupon and subtotal >= coupon.get("min", 0):
+        if coupon.get("kind") == "percent":
+            discount = round(subtotal * coupon["value"] / 100, 2)
+        else:
+            discount = min(float(coupon["value"]), subtotal)
+    total = round(subtotal + shipping - discount, 2)
+    return {
+        "subtotal": subtotal, "shipping": shipping, "discount": discount,
+        "total": max(total, 0), "free_shipping": subtotal >= FREE_SHIPPING_OVER,
+        "remaining_for_free": max(FREE_SHIPPING_OVER - subtotal, 0),
+        "coupon": coupon,
+    }
+
+
+def cart_count(conn):
+    user = current_user()
+    if user:
+        row = conn.execute("SELECT COALESCE(SUM(qty),0) AS c FROM cart_items WHERE user_id = ?", (user["id"],)).fetchone()
+    else:
+        row = conn.execute("SELECT COALESCE(SUM(qty),0) AS c FROM cart_items WHERE session_key = ?", (session_key(),)).fetchone()
+    return int(row["c"] or 0)
+
+
+def merge_guest_cart(conn, user_id):
+    key = session.get("cart_key")
+    if not key:
+        return
+    guest = conn.execute("SELECT * FROM cart_items WHERE session_key = ?", (key,)).fetchall()
+    for row in guest:
+        existing = conn.execute(
+            "SELECT * FROM cart_items WHERE user_id = ? AND product_id = ?",
+            (user_id, row["product_id"]),
+        ).fetchone()
+        if existing:
+            conn.execute("UPDATE cart_items SET qty = qty + ? WHERE id = ?", (row["qty"], existing["id"]))
+            conn.execute("DELETE FROM cart_items WHERE id = ?", (row["id"],))
+        else:
+            conn.execute("UPDATE cart_items SET user_id = ?, session_key = NULL WHERE id = ?", (user_id, row["id"]))
+    conn.commit()
+
+
+# ================================================================ template filters / globals
+@app.template_filter("money")
+def money(value):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return "KSh —"
+    if value == int(value):
+        return "KSh {:,.0f}".format(value)
+    return "KSh {:,.2f}".format(value)
+
+
+@app.template_filter("dt")
+def dt(value):
+    try:
+        return time.strftime("%d %b %Y, %H:%M", time.localtime(int(value) / 1000))
+    except (TypeError, ValueError, OSError):
+        return "—"
+
+
+@app.template_filter("dshort")
+def dshort(value):
+    try:
+        return time.strftime("%d %b %Y", time.localtime(int(value) / 1000))
+    except (TypeError, ValueError, OSError):
+        return "—"
+
+
+@app.context_processor
+def inject_globals():
+    conn = get_db()
+    cats = get_categories(conn)
+    count = cart_count(conn)
+    conn.close()
+    user = current_user()
+    return {
+        "csrf_token": csrf_token(),
+        "year": time.strftime("%Y"),
+        "nav_categories": cats,
+        "cart_count": count,
+        "me": user,
+        "ship_fee": SHIPPING_FEE,
+        "free_over": FREE_SHIPPING_OVER,
+        "statuses": ORDER_STATUSES,
+        "now_ms": now_ms(),
+    }
+
+
+# ================================================================ storefront
+@app.route("/")
+def index():
+    conn = get_db()
+    flash_products = fetch_products(
+        conn,
+        "p.is_flash = 1 AND p.flash_ends_at > ? AND p.stock > 0",
+        (now_ms(),),
+        order="p.flash_ends_at ASC",
+        limit=10,
+    )
+    top = fetch_products(conn, "p.stock > 0", order="p.sold_count DESC, p.id DESC", limit=10)
+    new = fetch_products(conn, "p.stock > 0", order="p.id DESC", limit=10)
+    featured = fetch_products(conn, "p.is_featured = 1 AND p.stock > 0", order="p.id DESC", limit=8)
+    categories = get_categories(conn)
+    flash_end = min([p["flash_ends_at"] for p in flash_products], default=0)
+    recently = []
+    ids = session.get("recent", [])
+    if ids:
+        rows = conn.execute(
+            "SELECT p.* FROM products p WHERE p.id IN ({})".format(",".join("?" * len(ids))), ids
+        ).fetchall()
+        by_id = {r["id"]: decorate(r) for r in rows}
+        recently = [by_id[i] for i in ids if i in by_id][:6]
+    conn.close()
+    return render_template(
+        "index.html", flash_products=flash_products, top=top, new=new,
+        featured=featured, categories=categories, flash_end=flash_end, recently=recently,
+    )
+
+
+@app.route("/c/<slug>")
+def category(slug):
+    conn = get_db()
+    cat = conn.execute("SELECT * FROM categories WHERE slug = ?", (slug,)).fetchone()
+    if not cat:
+        conn.close()
+        abort(404)
+    if cat["slug"] in AGE_RESTRICTED and not session.get("age_ok"):
+        conn.close()
+        return render_template("age_gate.html", cat=cat, next_url=request.path)
+    products, total, page, pages, filters = listing(conn, category_id=cat["id"])
+    cats = get_categories(conn)
+    brands = [r["brand"] for r in conn.execute(
+        "SELECT DISTINCT brand FROM products WHERE category_id = ? AND brand IS NOT NULL ORDER BY brand",
+        (cat["id"],)).fetchall()]
+    conn.close()
+    return render_template(
+        "listing.html", products=products, total=total, page=page, pages=pages,
+        filters=filters, cat=cat, brands=brands, categories=cats, title=cat["name"],
+        base_url=url_for("category", slug=slug),
+    )
+
+
+@app.route("/search")
+def search():
+    q = request.args.get("q", "").strip()
+    conn = get_db()
+    products, total, page, pages, filters = listing(conn, q=q)
+    brands = [r["brand"] for r in conn.execute(
+        "SELECT DISTINCT brand FROM products WHERE brand IS NOT NULL ORDER BY brand").fetchall()]
+    cats = get_categories(conn)
+    conn.close()
+    return render_template(
+        "listing.html", products=products, total=total, page=page, pages=pages,
+        filters=filters, cat=None, brands=brands, categories=cats,
+        title='Results for "{}"'.format(q) if q else "All Products",
+        base_url=url_for("search"), query=q,
+    )
+
+
+def listing(conn, category_id=None, q=None):
+    where = ["1=1"]
+    params = []
+    if category_id:
+        where.append("p.category_id = ?")
+        params.append(category_id)
+    if q:
+        where.append("(p.name LIKE ? OR p.brand LIKE ? OR p.description LIKE ?)")
+        like = "%" + q + "%"
+        params += [like, like, like]
+
+    brands = request.args.getlist("brand")
+    if brands:
+        where.append("p.brand IN ({})".format(",".join("?" * len(brands))))
+        params += brands
+
+    try:
+        min_price = float(request.args.get("min", "") or 0)
+    except ValueError:
+        min_price = 0
+    try:
+        max_price = float(request.args.get("max", "") or 0)
+    except ValueError:
+        max_price = 0
+    if min_price:
+        where.append("p.effective_price >= ?")
+        params.append(min_price)
+    if max_price:
+        where.append("p.effective_price <= ?")
+        params.append(max_price)
+
+    min_rating = request.args.get("rating", type=float) or 0
+    if min_rating:
+        where.append("p.rating_avg >= ?")
+        params.append(min_rating)
+
+    min_disc = request.args.get("discount", type=int) or 0
+    if min_disc:
+        where.append("p.discount_pct >= ?")
+        params.append(min_disc)
+
+    sort = request.args.get("sort", "popularity")
+    order = {
+        "popularity": "p.sold_count DESC, p.id DESC",
+        "newest": "p.id DESC",
+        "price_asc": "p.effective_price ASC",
+        "price_desc": "p.effective_price DESC",
+        "rating": "p.rating_avg DESC, p.rating_count DESC",
+        "discount": "p.discount_pct DESC",
+    }.get(sort, "p.sold_count DESC")
+
+    where_sql = " AND ".join(where)
+    total = conn.execute("SELECT COUNT(*) AS c FROM products p WHERE " + where_sql, tuple(params)).fetchone()["c"]
+    page = max(request.args.get("page", type=int) or 1, 1)
+    pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+    page = min(page, pages)
+    products = fetch_products(conn, where_sql, tuple(params), order=order,
+                              limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE)
+    filters = {
+        "brands": brands, "min": request.args.get("min", ""), "max": request.args.get("max", ""),
+        "rating": min_rating, "discount": min_disc, "sort": sort, "q": q or "",
+    }
+    return products, total, page, pages, filters
+
+
+@app.route("/product/<int:product_id>")
+def product_detail(product_id):
+    conn = get_db()
+    p = get_product(conn, product_id)
+    if not p:
+        conn.close()
+        abort(404)
+
+    if p["category_slug"] in AGE_RESTRICTED and not session.get("age_ok"):
+        conn.close()
+        return render_template("age_gate.html", cat={"name": p["category_name"]}, next_url=request.path)
+
+    recent = [i for i in session.get("recent", []) if i != product_id]
+    session["recent"] = [product_id] + recent[:7]
+
+    reviews = conn.execute(
+        "SELECT * FROM reviews WHERE product_id = ? ORDER BY id DESC LIMIT 20", (product_id,)
+    ).fetchall()
+    dist = {i: 0 for i in range(1, 6)}
+    for r in conn.execute(
+        "SELECT rating, COUNT(*) AS c FROM reviews WHERE product_id = ? GROUP BY rating", (product_id,)
+    ).fetchall():
+        dist[r["rating"]] = r["c"]
+
+    related = fetch_products(
+        conn, "p.category_id = ? AND p.id != ? AND p.stock > 0",
+        (p["category_id"], product_id), order="p.sold_count DESC", limit=6,
+    )
+    wishlisted = False
+    if current_user():
+        wishlisted = conn.execute(
+            "SELECT 1 FROM wishlist WHERE user_id = ? AND product_id = ?",
+            (current_user()["id"], product_id),
+        ).fetchone() is not None
+    specs = []
+    if p.get("specs"):
+        try:
+            specs = list(json.loads(p["specs"]).items())
+        except (ValueError, AttributeError):
+            specs = []
+    conn.close()
+    return render_template(
+        "product.html", p=p, reviews=reviews, dist=dist, related=related,
+        wishlisted=wishlisted, specs=specs,
+    )
+
+
+@app.route("/flash-sales")
+def flash_sales():
+    conn = get_db()
+    products = fetch_products(conn, "p.is_flash = 1", order="p.flash_ends_at ASC")
+    ends = [p["flash_ends_at"] for p in products if p["flash_ends_at"] > now_ms()]
+    conn.close()
+    return render_template("flash.html", products=products, flash_end=min(ends) if ends else 0)
+
+
+@app.route("/age-confirm", methods=["POST"])
+def age_confirm():
+    if not check_csrf():
+        abort(400)
+    if request.form.get("confirm") == "yes":
+        session["age_ok"] = True
+        return redirect(safe_next(request.form.get("next"), url_for("index")))
+    return redirect(url_for("index"))
+
+
+# ================================================================ auth
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "POST":
+        if not check_csrf():
+            flash("Session expired. Try again.", "error")
+            return redirect(url_for("register"))
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        phone = request.form.get("phone", "").strip()
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm", "")
+
+        errors = []
+        if len(name) < 2:
+            errors.append("Enter your full name.")
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            errors.append("Enter a valid email address.")
+        if len(password) < 6:
+            errors.append("Password must be at least 6 characters.")
+        if password != confirm:
+            errors.append("Passwords do not match.")
+
+        conn = get_db()
+        if not errors and conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
+            errors.append("That email is already registered.")
+
+        if errors:
+            conn.close()
+            for e in errors:
+                flash(e, "error")
+            return render_template("auth_register.html", form=request.form), 400
+
+        cur = conn.execute(
+            "INSERT INTO users (name, email, password, phone, created_at) VALUES (?, ?, ?, ?, ?)",
+            (name, email, generate_password_hash(password), phone, now_ms()),
+        )
+        conn.commit()
+        session["user_id"] = cur.lastrowid
+        merge_guest_cart(conn, cur.lastrowid)
+        conn.close()
+        flash("Welcome to Pangani, {}.".format(name.split()[0]), "success")
+        return redirect(url_for("index"))
+    return render_template("auth_register.html", form={})
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        if not check_csrf():
+            flash("Session expired. Try again.", "error")
+            return redirect(url_for("login"))
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        conn = get_db()
+        row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if row and check_password_hash(row["password"], password):
+            session["user_id"] = row["id"]
+            merge_guest_cart(conn, row["id"])
+            conn.close()
+            flash("Welcome back.", "success")
+            nxt = request.args.get("next") or request.form.get("next") or url_for("index")
+            return redirect(safe_next(nxt, url_for("index")))
+        conn.close()
+        flash("Invalid email or password.", "error")
+        return redirect(url_for("login", next=request.args.get("next", "")))
+    return render_template("auth_login.html", next=request.args.get("next", ""))
+
+
+@app.route("/logout")
+def logout():
+    session.pop("user_id", None)
+    flash("Signed out.", "success")
+    return redirect(url_for("index"))
+
+
+# ================================================================ cart
+@app.route("/cart")
+def cart():
+    conn = get_db()
+    items = cart_rows(conn)
+    totals = cart_totals(items)
+    conn.close()
+    return render_template("cart.html", items=items, totals=totals)
+
+
+@app.route("/cart/add/<int:product_id>", methods=["POST"])
+def cart_add(product_id):
+    if not check_csrf():
+        flash("Session expired. Try again.", "error")
+        return redirect(url_for("cart"))
+    qty = max(request.form.get("qty", type=int) or 1, 1)
+    conn = get_db()
+    p = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    if not p or p["stock"] <= 0:
+        conn.close()
+        flash("That item is out of stock.", "error")
+        return redirect(url_for("product_detail", product_id=product_id))
+
+    user = current_user()
+    if user:
+        existing = conn.execute(
+            "SELECT * FROM cart_items WHERE user_id = ? AND product_id = ?",
+            (user["id"], product_id)).fetchone()
+        if existing:
+            conn.execute("UPDATE cart_items SET qty = MIN(qty + ?, ?) WHERE id = ?",
+                         (qty, p["stock"], existing["id"]))
+        else:
+            conn.execute(
+                "INSERT INTO cart_items (user_id, product_id, qty, created_at) VALUES (?, ?, ?, ?)",
+                (user["id"], product_id, min(qty, p["stock"]), now_ms()))
+    else:
+        key = session_key()
+        existing = conn.execute(
+            "SELECT * FROM cart_items WHERE session_key = ? AND product_id = ?",
+            (key, product_id)).fetchone()
+        if existing:
+            conn.execute("UPDATE cart_items SET qty = MIN(qty + ?, ?) WHERE id = ?",
+                         (qty, p["stock"], existing["id"]))
+        else:
+            conn.execute(
+                "INSERT INTO cart_items (session_key, product_id, qty, created_at) VALUES (?, ?, ?, ?)",
+                (key, product_id, min(qty, p["stock"]), now_ms()))
+    conn.commit()
+    conn.close()
+    flash("Added to cart.", "success")
+    return redirect(safe_next(request.form.get("next"), url_for("cart")))
+
+
+@app.route("/cart/update/<int:item_id>", methods=["POST"])
+def cart_update(item_id):
+    if not check_csrf():
+        abort(400)
+    qty = request.form.get("qty", type=int) or 0
+    conn = get_db()
+    row = conn.execute(
+        "SELECT ci.*, p.stock FROM cart_items ci JOIN products p ON p.id = ci.product_id WHERE ci.id = ?",
+        (item_id,)).fetchone()
+    if row:
+        if qty <= 0:
+            conn.execute("DELETE FROM cart_items WHERE id = ?", (item_id,))
+        else:
+            conn.execute("UPDATE cart_items SET qty = ? WHERE id = ?", (min(qty, row["stock"]), item_id))
+        conn.commit()
+    conn.close()
+    return redirect(url_for("cart"))
+
+
+@app.route("/cart/remove/<int:item_id>", methods=["POST"])
+def cart_remove(item_id):
+    if not check_csrf():
+        abort(400)
+    conn = get_db()
+    conn.execute("DELETE FROM cart_items WHERE id = ?", (item_id,))
+    conn.commit()
+    conn.close()
+    flash("Item removed.", "success")
+    return redirect(url_for("cart"))
+
+
+@app.route("/cart/coupon", methods=["POST"])
+def cart_coupon():
+    if not check_csrf():
+        abort(400)
+    code = request.form.get("code", "").strip().upper()
+    conn = get_db()
+    row = conn.execute(
+        "SELECT * FROM coupons WHERE code = ? AND active = 1 AND (expires_at = 0 OR expires_at > ?)",
+        (code, now_ms())).fetchone()
+    conn.close()
+    if not row:
+        flash("That code is not valid.", "error")
+        session.pop("coupon", None)
+    else:
+        session["coupon"] = {"code": row["code"], "kind": row["kind"],
+                             "value": row["value"], "min": row["min_subtotal"]}
+        flash("Coupon {} applied.".format(row["code"]), "success")
+    return redirect(url_for("cart"))
+
+
+@app.route("/cart/coupon/remove", methods=["POST"])
+def cart_coupon_remove():
+    session.pop("coupon", None)
+    return redirect(url_for("cart"))
+
+
+# ================================================================ checkout
+@app.route("/checkout", methods=["GET", "POST"])
+def checkout():
+    conn = get_db()
+    items = cart_rows(conn)
+    if not items:
+        conn.close()
+        flash("Your cart is empty.", "error")
+        return redirect(url_for("cart"))
+    totals = cart_totals(items)
+    user = current_user()
+    addresses = []
+    if user:
+        addresses = conn.execute(
+            "SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, id DESC",
+            (user["id"],)).fetchall()
+
+    if request.method == "POST":
+        if not check_csrf():
+            conn.close()
+            flash("Session expired. Try again.", "error")
+            return redirect(url_for("checkout"))
+
+        full_name = request.form.get("full_name", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        phone = request.form.get("phone", "").strip()
+        county = request.form.get("county", "").strip()
+        city = request.form.get("city", "").strip()
+        street = request.form.get("street", "").strip()
+        payment = request.form.get("payment", "cod")
+        note = request.form.get("note", "").strip()
+        save_addr = request.form.get("save_address") == "on"
+
+        errors = []
+        if len(full_name) < 2:
+            errors.append("Enter the recipient's full name.")
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            errors.append("Enter a valid email address.")
+        if not re.match(r"^(\+?254|0)?[17]\d{8}$", phone.replace(" ", "")):
+            errors.append("Enter a valid Kenyan phone number.")
+        if not street:
+            errors.append("Enter your delivery address.")
+        if payment not in ("cod", "mpesa", "card"):
+            payment = "cod"
+
+        if errors:
+            for e in errors:
+                flash(e, "error")
+            conn.close()
+            return render_template(
+                "checkout.html", items=items, totals=totals, addresses=addresses,
+                form=request.form, user=user), 400
+
+        # stock check + decrement inside one transaction
+        try:
+            for item in items:
+                cur = conn.execute(
+                    "UPDATE products SET stock = stock - ?, sold_count = sold_count + ?, updated_at = ? "
+                    "WHERE id = ? AND stock >= ?",
+                    (item["qty"], item["qty"], now_ms(), item["id"], item["qty"]))
+                if cur.rowcount == 0:
+                    raise ValueError(item["name"])
+        except ValueError as exc:
+            conn.rollback()
+            conn.close()
+            flash('"{}" just sold out. Adjust your cart.'.format(exc), "error")
+            return redirect(url_for("cart"))
+
+        code = "PNG-" + "".join(random.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
+        cur = conn.execute(
+            "INSERT INTO orders (code, user_id, email, full_name, phone, county, city, street, "
+            "subtotal, shipping, discount, total, payment_method, status, note, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?)",
+            (code, user["id"] if user else None, email, full_name, phone, county, city, street,
+             totals["subtotal"], totals["shipping"], totals["discount"], totals["total"],
+             payment, note, now_ms(), now_ms()))
+        order_id = cur.lastrowid
+
+        for item in items:
+            conn.execute(
+                "INSERT INTO order_items (order_id, product_id, name, image, unit_price, qty) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (order_id, item["id"], item["name"], item["image"],
+                 item["effective_price"], item["qty"]))
+
+        conn.execute(
+            "INSERT INTO order_events (order_id, status, note, created_at) VALUES (?, 'placed', ?, ?)",
+            (order_id, "Order received", now_ms()))
+
+        if save_addr and user:
+            conn.execute(
+                "INSERT INTO addresses (user_id, label, full_name, phone, county, city, street, is_default) "
+                "VALUES (?, 'Home', ?, ?, ?, ?, ?, 1)",
+                (user["id"], full_name, phone, county, city, street))
+
+        # clear cart
+        if user:
+            conn.execute("DELETE FROM cart_items WHERE user_id = ?", (user["id"],))
+        else:
+            conn.execute("DELETE FROM cart_items WHERE session_key = ?", (session_key(),))
+
+        session.pop("coupon", None)
+        bump_version(conn)
+        conn.commit()
+        conn.close()
+        return redirect(url_for("order_view", code=code))
+
+    conn.close()
+    return render_template(
+        "checkout.html", items=items, totals=totals, addresses=addresses,
+        form={}, user=user)
+
+
+@app.route("/order/<code>")
+def order_view(code):
+    conn = get_db()
+    order = conn.execute("SELECT * FROM orders WHERE code = ?", (code,)).fetchone()
+    if not order:
+        conn.close()
+        abort(404)
+    items = conn.execute("SELECT * FROM order_items WHERE order_id = ?", (order["id"],)).fetchall()
+    events = conn.execute(
+        "SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC", (order["id"],)).fetchall()
+    conn.close()
+    return render_template("order.html", order=order, items=items, events=events, confirmation=True)
+
+
+@app.route("/track", methods=["GET", "POST"])
+def track():
+    order = None
+    items = []
+    events = []
+    if request.method == "POST":
+        code = request.form.get("code", "").strip().upper()
+        email = request.form.get("email", "").strip().lower()
+        conn = get_db()
+        order = conn.execute(
+            "SELECT * FROM orders WHERE code = ? AND email = ?", (code, email)).fetchone()
+        if order:
+            items = conn.execute("SELECT * FROM order_items WHERE order_id = ?", (order["id"],)).fetchall()
+            events = conn.execute(
+                "SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC", (order["id"],)).fetchall()
+        conn.close()
+        if not order:
+            flash("No order found for that code and email.", "error")
+    return render_template("track.html", order=order, items=items, events=events)
+
+
+# ================================================================ account
+@app.route("/account")
+@login_required
+def account():
+    conn = get_db()
+    user = current_user()
+    orders = conn.execute(
+        "SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 5", (user["id"],)).fetchall()
+    wishlist = conn.execute(
+        "SELECT p.* FROM wishlist w JOIN products p ON p.id = w.product_id "
+        "WHERE w.user_id = ? ORDER BY w.id DESC", (user["id"],)).fetchall()
+    conn.close()
+    return render_template("account.html", orders=orders,
+                           wishlist=[decorate(r) for r in wishlist], active="overview")
+
+
+@app.route("/account/orders")
+@login_required
+def account_orders():
+    conn = get_db()
+    orders = conn.execute(
+        "SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC", (current_user()["id"],)).fetchall()
+    conn.close()
+    return render_template("account_orders.html", orders=orders, active="orders")
+
+
+@app.route("/account/addresses", methods=["GET", "POST"])
+@login_required
+def account_addresses():
+    conn = get_db()
+    user = current_user()
+    if request.method == "POST":
+        if not check_csrf():
+            abort(400)
+        full_name = request.form.get("full_name", "").strip()
+        phone = request.form.get("phone", "").strip()
+        county = request.form.get("county", "").strip()
+        city = request.form.get("city", "").strip()
+        street = request.form.get("street", "").strip()
+        if full_name and phone and street:
+            conn.execute(
+                "INSERT INTO addresses (user_id, label, full_name, phone, county, city, street) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user["id"], request.form.get("label", "Home"), full_name, phone, county, city, street))
+            conn.commit()
+            flash("Address saved.", "success")
+        else:
+            flash("Name, phone and street are required.", "error")
+    rows = conn.execute(
+        "SELECT * FROM addresses WHERE user_id = ? ORDER BY id DESC", (user["id"],)).fetchall()
+    conn.close()
+    return render_template("account_addresses.html", addresses=rows, active="addresses")
+
+
+@app.route("/account/addresses/delete/<int:address_id>", methods=["POST"])
+@login_required
+def address_delete(address_id):
+    if not check_csrf():
+        abort(400)
+    conn = get_db()
+    conn.execute("DELETE FROM addresses WHERE id = ? AND user_id = ?",
+                 (address_id, current_user()["id"]))
+    conn.commit()
+    conn.close()
+    flash("Address removed.", "success")
+    return redirect(url_for("account_addresses"))
+
+
+@app.route("/account/wishlist")
+@login_required
+def account_wishlist():
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT p.* FROM wishlist w JOIN products p ON p.id = w.product_id "
+        "WHERE w.user_id = ? ORDER BY w.id DESC", (current_user()["id"],)).fetchall()
+    conn.close()
+    return render_template("account_wishlist.html", products=[decorate(r) for r in rows], active="wishlist")
+
+
+@app.route("/account/reviews")
+@login_required
+def account_reviews():
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT r.*, p.name AS product_name, p.image AS product_image FROM reviews r "
+        "JOIN products p ON p.id = r.product_id WHERE r.user_id = ? ORDER BY r.id DESC",
+        (current_user()["id"],)).fetchall()
+    conn.close()
+    return render_template("account_reviews.html", reviews=rows, active="reviews")
+
+
+@app.route("/wishlist/toggle/<int:product_id>", methods=["POST"])
+def wishlist_toggle(product_id):
+    if not current_user():
+        flash("Sign in to save items.", "error")
+        return redirect(url_for("login", next=url_for("product_detail", product_id=product_id)))
+    if not check_csrf():
+        abort(400)
+    conn = get_db()
+    uid = current_user()["id"]
+    existing = conn.execute(
+        "SELECT 1 FROM wishlist WHERE user_id = ? AND product_id = ?", (uid, product_id)).fetchone()
+    if existing:
+        conn.execute("DELETE FROM wishlist WHERE user_id = ? AND product_id = ?", (uid, product_id))
+        flash("Removed from wishlist.", "success")
+    else:
+        conn.execute("INSERT INTO wishlist (user_id, product_id, created_at) VALUES (?, ?, ?)",
+                     (uid, product_id, now_ms()))
+        flash("Saved to wishlist.", "success")
+    conn.commit()
+    conn.close()
+    return redirect(safe_next(request.form.get("next"), url_for("product_detail", product_id=product_id)))
+
+
+@app.route("/review/<int:product_id>", methods=["POST"])
+def review_add(product_id):
+    if not current_user():
+        flash("Sign in to write a review.", "error")
+        return redirect(url_for("login", next=url_for("product_detail", product_id=product_id)))
+    if not check_csrf():
+        abort(400)
+    rating = request.form.get("rating", type=int) or 0
+    title = request.form.get("title", "").strip()[:120]
+    body = request.form.get("body", "").strip()[:1000]
+    if rating not in (1, 2, 3, 4, 5):
+        flash("Choose a rating from 1 to 5.", "error")
+        return redirect(url_for("product_detail", product_id=product_id))
+
+    conn = get_db()
+    uid = current_user()["id"]
+    existing = conn.execute(
+        "SELECT 1 FROM reviews WHERE product_id = ? AND user_id = ?", (product_id, uid)).fetchone()
+    if existing:
+        flash("You already reviewed this product.", "error")
+        conn.close()
+        return redirect(url_for("product_detail", product_id=product_id))
+
+    conn.execute(
+        "INSERT INTO reviews (product_id, user_id, author, rating, title, body, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (product_id, uid, current_user()["name"], rating, title, body, now_ms()))
+    agg = conn.execute(
+        "SELECT AVG(rating) AS a, COUNT(*) AS c FROM reviews WHERE product_id = ?", (product_id,)).fetchone()
+    conn.execute("UPDATE products SET rating_avg = ?, rating_count = ? WHERE id = ?",
+                 (round(agg["a"], 2), agg["c"], product_id))
+    conn.commit()
+    conn.close()
+    flash("Review published. Thank you.", "success")
+    return redirect(url_for("product_detail", product_id=product_id))
+
+
+@app.route("/newsletter", methods=["POST"])
+def newsletter():
+    if not check_csrf():
+        abort(400)
+    email = request.form.get("email", "").strip().lower()
+    if re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        conn = get_db()
+        conn.execute("INSERT OR IGNORE INTO newsletter (email, created_at) VALUES (?, ?)", (email, now_ms()))
+        conn.commit()
+        conn.close()
+        flash("You're on the list.", "success")
+    return redirect(safe_next(request.form.get("next"), url_for("index")))
+
+
+# ================================================================ api
+@app.route("/api/products")
+def api_products():
+    conn = get_db()
+    rows = fetch_products(conn, "", (), order="p.id DESC")
+    version = catalog_version(conn)
+    conn.close()
+    payload = []
+    for p in rows:
+        payload.append({
+            "id": p["id"], "name": p["name"], "slug": p["slug"],
+            "price": p["price"], "effective_price": p["effective_price"],
+            "compare_at_price": p["compare_at_price"], "on_sale": p["on_sale"],
+            "discount_pct": p["discount_pct"], "stock": p["stock"],
+            "in_stock": p["in_stock"], "low_stock": p["low_stock"],
+            "sold_out": p["sold_out"], "flash_active": p["flash_active"],
+            "flash_ends_at": p["flash_ends_at"], "rating_avg": p["rating_avg"],
+            "rating_count": p["rating_count"], "updated_at": p["updated_at"],
+        })
+    resp = jsonify({"version": version, "products": payload})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/api/cart/count")
+def api_cart_count():
+    conn = get_db()
+    count = cart_count(conn)
+    conn.close()
+    return jsonify({"count": count})
+
+
+# ================================================================ uploads
+def allowed_file(filename):
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def is_real_image(stream):
+    header = stream.read(16)
+    stream.seek(0)
+    for ext, signatures in IMAGE_SIGNATURES.items():
+        if ext == "webp":
+            if header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+                return True
+            continue
+        for sig in signatures:
+            if header.startswith(sig):
+                return True
+    return False
+
+
+def save_image(file_storage):
+    if not file_storage or file_storage.filename == "":
+        return None
+    filename = secure_filename(file_storage.filename)
+    if not filename or not allowed_file(filename):
+        return None
+    if not is_real_image(file_storage.stream):
+        return None
+    if PIL_AVAILABLE:
+        try:
+            file_storage.stream.seek(0)
+            probe = Image.open(file_storage.stream)
+            probe.verify()
+            file_storage.stream.seek(0)
+            img = Image.open(file_storage.stream).convert("RGB")
+            img.thumbnail((1400, 1400))
+            stored = "{}.jpg".format(uuid.uuid4().hex)
+            img.save(os.path.join(UPLOAD_DIR, stored), "JPEG", quality=86, optimize=True)
+            return stored
+        except Exception:
+            return None
+    ext = filename.rsplit(".", 1)[1].lower()
+    stored = "{}.{}".format(uuid.uuid4().hex, ext)
+    file_storage.stream.seek(0)
+    file_storage.save(os.path.join(UPLOAD_DIR, stored))
+    return stored
+
+
+def delete_image(name):
+    if not name:
+        return
+    path = os.path.join(UPLOAD_DIR, name)
+    if os.path.isfile(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+# ================================================================ admin auth
+@app.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+    error = None
+    captcha_question = None
+    if request.method == "POST":
+        if not check_csrf():
+            error = "Session expired. Try again."
+        elif not check_captcha(request.form.get("captcha", "").strip()):
+            error = "Incorrect CAPTCHA answer. Try again."
+        else:
+            username = request.form.get("username", "").strip()
+            password = request.form.get("password", "")
+            conn = get_db()
+            row = conn.execute("SELECT * FROM admins WHERE username = ?", (username,)).fetchone()
+            conn.close()
+            if row and check_password_hash(row["password"], password):
+                session["logged_in"] = True
+                session["admin_name"] = username
+                return redirect(url_for("admin"))
+            error = "Invalid credentials."
+    if not session.get("logged_in"):
+        captcha_question = new_captcha()
+    return render_template("admin/login.html", captcha_question=captcha_question, error=error)
+
+
+@app.route("/admin/logout")
+def admin_logout():
+    session.pop("logged_in", None)
+    flash("Signed out of admin.", "success")
+    return redirect(url_for("index"))
+
+
+def new_captcha():
+    a, b = random.randint(2, 9), random.randint(2, 9)
+    session["captcha_answer"] = a + b
+    return "{} + {} = ?".format(a, b)
+
+
+def check_captcha(value):
+    expected = session.pop("captcha_answer", None)
+    if expected is None:
+        return False
+    try:
+        return int(value) == expected
+    except (TypeError, ValueError):
+        return False
+
+
+# ================================================================ admin
+@app.route("/admin")
+@admin_required
+def admin():
+    conn = get_db()
+    stats = {
+        "products": conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"],
+        "orders": conn.execute("SELECT COUNT(*) AS c FROM orders").fetchone()["c"],
+        "customers": conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"],
+        "revenue": conn.execute(
+            "SELECT COALESCE(SUM(total),0) AS s FROM orders WHERE status != 'cancelled'").fetchone()["s"],
+        "low_stock": conn.execute("SELECT COUNT(*) AS c FROM products WHERE stock <= 5").fetchone()["c"],
+        "pending": conn.execute(
+            "SELECT COUNT(*) AS c FROM orders WHERE status IN ('placed','processing')").fetchone()["c"],
+    }
+    recent_orders = conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 8").fetchall()
+    low_stock = fetch_products(conn, "p.stock <= 5", (), order="p.stock ASC", limit=6)
+    top = fetch_products(conn, "", (), order="p.sold_count DESC", limit=5)
+    conn.close()
+    return render_template("admin/dashboard.html", stats=stats, recent_orders=recent_orders,
+                           low_stock=low_stock, top=top, active="dashboard")
+
+
+@app.route("/admin/products")
+@admin_required
+def admin_products():
+    conn = get_db()
+    q = request.args.get("q", "").strip()
+    if q:
+        products = fetch_products(conn, "(p.name LIKE ? OR p.brand LIKE ?)", ("%" + q + "%",) * 2)
+    else:
+        products = fetch_products(conn, "", (), order="p.id DESC")
+    conn.close()
+    return render_template("admin/products.html", products=products, q=q, active="products")
+
+
+@app.route("/admin/products/new", methods=["GET", "POST"])
+@admin_required
+def admin_product_new():
+    if request.method == "POST":
+        ok, message = save_product_form(None)
+        flash(message, "success" if ok else "error")
+        if ok:
+            return redirect(url_for("admin_products"))
+    conn = get_db()
+    cats = get_categories(conn)
+    conn.close()
+    return render_template("admin/product_form.html", p=None, categories=cats,
+                           active="products", history=[])
+
+
+@app.route("/admin/products/<int:product_id>/edit", methods=["GET", "POST"])
+@admin_required
+def admin_product_edit(product_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    if not row:
+        conn.close()
+        abort(404)
+    if request.method == "POST":
+        ok, message = save_product_form(product_id)
+        flash(message, "success" if ok else "error")
+        if ok:
+            conn.close()
+            return redirect(url_for("admin_products"))
+    history = conn.execute(
+        "SELECT * FROM price_history WHERE product_id = ? ORDER BY id DESC LIMIT 10",
+        (product_id,)).fetchall()
+    cats = get_categories(conn)
+    conn.close()
+    return render_template("admin/product_form.html", p=decorate(row), categories=cats,
+                           active="products", history=history)
+
+
+def save_product_form(product_id):
+    if not check_csrf():
+        return False, "Session expired. Try again."
+    name = request.form.get("name", "").strip()
+    if not name:
+        return False, "Product name is required."
+    try:
+        price = float(request.form.get("price") or 0)
+    except ValueError:
+        return False, "Price must be a number."
+    if price <= 0:
+        return False, "Price must be greater than zero."
+    sale_raw = request.form.get("sale_price", "").strip()
+    sale = float(sale_raw) if sale_raw else None
+    if sale is not None and sale >= price:
+        return False, "Sale price must be lower than the price."
+    try:
+        stock = int(request.form.get("stock") or 0)
+    except ValueError:
+        return False, "Stock must be a whole number."
+    effective, discount = pricing_fields(price, sale)
+
+    conn = get_db()
+    data = dict(
+        name=name,
+        slug=slugify(name) + "-" + uuid.uuid4().hex[:4],
+        brand=request.form.get("brand", "").strip() or None,
+        category_id=request.form.get("category_id", type=int) or None,
+        price=price,
+        sale_price=sale,
+        compare_at_price=float(request.form.get("compare_at_price") or 0) or None,
+        effective_price=effective,
+        discount_pct=discount,
+        description=request.form.get("description", "").strip(),
+        specs=request.form.get("specs", "").strip() or None,
+        stock=stock,
+        is_featured=1 if request.form.get("is_featured") == "on" else 0,
+        updated_at=now_ms(),
+    )
+    image = save_image(request.files.get("image"))
+
+    if product_id:
+        old = conn.execute("SELECT price, image FROM products WHERE id = ?", (product_id,)).fetchone()
+        if image:
+            delete_image(old["image"])
+            data["image"] = image
+        sets = ", ".join("{} = ?".format(k) for k in data)
+        conn.execute("UPDATE products SET {} WHERE id = ?".format(sets),
+                     tuple(data.values()) + (product_id,))
+        if old["price"] != price:
+            conn.execute(
+                "INSERT INTO price_history (product_id, old_price, new_price, changed_at) VALUES (?, ?, ?, ?)",
+                (product_id, old["price"], price, now_ms()))
+    else:
+        data["image"] = image
+        data["created_at"] = now_ms()
+        keys = ", ".join(data.keys())
+        marks = ", ".join("?" * len(data))
+        conn.execute("INSERT INTO products ({}) VALUES ({})".format(keys, marks), tuple(data.values()))
+
+    bump_version(conn)
+    conn.commit()
+    conn.close()
+    return True, "Product saved."
+
+
+@app.route("/admin/products/<int:product_id>/delete", methods=["POST"])
+@admin_required
+def admin_product_delete(product_id):
+    if not check_csrf():
+        abort(400)
+    conn = get_db()
+    row = conn.execute("SELECT image FROM products WHERE id = ?", (product_id,)).fetchone()
+    if row:
+        delete_image(row["image"])
+        conn.execute("DELETE FROM products WHERE id = ?", (product_id,))
+        bump_version(conn)
+        conn.commit()
+        flash("Product removed.", "success")
+    conn.close()
+    return redirect(url_for("admin_products"))
+
+
+@app.route("/admin/orders")
+@admin_required
+def admin_orders():
+    conn = get_db()
+    status = request.args.get("status", "")
+    if status and status in ORDER_STATUSES:
+        orders = conn.execute("SELECT * FROM orders WHERE status = ? ORDER BY id DESC", (status,)).fetchall()
+    else:
+        orders = conn.execute("SELECT * FROM orders ORDER BY id DESC").fetchall()
+    conn.close()
+    return render_template("admin/orders.html", orders=orders, status=status, active="orders")
+
+
+@app.route("/admin/orders/<int:order_id>", methods=["GET", "POST"])
+@admin_required
+def admin_order(order_id):
+    conn = get_db()
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if not order:
+        conn.close()
+        abort(404)
+    if request.method == "POST":
+        if not check_csrf():
+            abort(400)
+        status = request.form.get("status", "")
+        note = request.form.get("note", "").strip()
+        if status in ORDER_STATUSES and status != order["status"]:
+            conn.execute("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
+                         (status, now_ms(), order_id))
+            conn.execute("INSERT INTO order_events (order_id, status, note, created_at) VALUES (?, ?, ?, ?)",
+                         (order_id, status, note or "Status updated", now_ms()))
+            conn.commit()
+            flash("Order marked {}.".format(status), "success")
+        return redirect(url_for("admin_order", order_id=order_id))
+    items = conn.execute("SELECT * FROM order_items WHERE order_id = ?", (order_id,)).fetchall()
+    events = conn.execute("SELECT * FROM order_events WHERE order_id = ? ORDER BY id", (order_id,)).fetchall()
+    conn.close()
+    return render_template("admin/order_detail.html", order=order, items=items,
+                           events=events, active="orders")
+
+
+@app.route("/admin/categories", methods=["GET", "POST"])
+@admin_required
+def admin_categories():
+    conn = get_db()
+    if request.method == "POST":
+        if not check_csrf():
+            abort(400)
+        name = request.form.get("name", "").strip()
+        if name:
+            conn.execute(
+                "INSERT OR IGNORE INTO categories (name, slug, icon, sort_order) VALUES (?, ?, ?, ?)",
+                (name, slugify(name), request.form.get("icon", "tag"), 99))
+            conn.commit()
+            flash("Category added.", "success")
+    cats = conn.execute(
+        "SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) AS product_count "
+        "FROM categories c ORDER BY c.sort_order, c.name").fetchall()
+    conn.close()
+    return render_template("admin/categories.html", categories=cats, active="categories")
+
+
+@app.route("/admin/categories/<int:category_id>/delete", methods=["POST"])
+@admin_required
+def admin_category_delete(category_id):
+    if not check_csrf():
+        abort(400)
+    conn = get_db()
+    conn.execute("UPDATE products SET category_id = NULL WHERE category_id = ?", (category_id,))
+    conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+    conn.commit()
+    conn.close()
+    flash("Category removed.", "success")
+    return redirect(url_for("admin_categories"))
+
+
+@app.route("/admin/customers")
+@admin_required
+def admin_customers():
+    conn = get_db()
+    users = conn.execute(
+        "SELECT u.*, (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS order_count, "
+        "(SELECT COALESCE(SUM(total),0) FROM orders o WHERE o.user_id = u.id) AS spent "
+        "FROM users u ORDER BY u.id DESC").fetchall()
+    conn.close()
+    return render_template("admin/customers.html", users=users, active="customers")
+
+
+@app.route("/admin/reviews")
+@admin_required
+def admin_reviews():
+    conn = get_db()
+    reviews = conn.execute(
+        "SELECT r.*, p.name AS product_name FROM reviews r JOIN products p ON p.id = r.product_id "
+        "ORDER BY r.id DESC").fetchall()
+    conn.close()
+    return render_template("admin/reviews.html", reviews=reviews, active="reviews")
+
+
+@app.route("/admin/reviews/<int:review_id>/delete", methods=["POST"])
+@admin_required
+def admin_review_delete(review_id):
+    if not check_csrf():
+        abort(400)
+    conn = get_db()
+    row = conn.execute("SELECT product_id FROM reviews WHERE id = ?", (review_id,)).fetchone()
+    if row:
+        conn.execute("DELETE FROM reviews WHERE id = ?", (review_id,))
+        agg = conn.execute("SELECT AVG(rating) AS a, COUNT(*) AS c FROM reviews WHERE product_id = ?",
+                           (row["product_id"],)).fetchone()
+        conn.execute("UPDATE products SET rating_avg = ?, rating_count = ? WHERE id = ?",
+                     (round(agg["a"] or 0, 2), agg["c"], row["product_id"]))
+        conn.commit()
+        flash("Review deleted.", "success")
+    conn.close()
+    return redirect(url_for("admin_reviews"))
+
+
+@app.route("/admin/coupons", methods=["GET", "POST"])
+@admin_required
+def admin_coupons():
+    conn = get_db()
+    if request.method == "POST":
+        if not check_csrf():
+            abort(400)
+        code = request.form.get("code", "").strip().upper()
+        kind = request.form.get("kind", "percent")
+        try:
+            value = float(request.form.get("value") or 0)
+            minimum = float(request.form.get("min_subtotal") or 0)
+        except ValueError:
+            value, minimum = 0, 0
+        if code and value > 0:
+            conn.execute(
+                "INSERT OR REPLACE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
+                "VALUES (?, ?, ?, ?, 1, 0)", (code, kind, value, minimum))
+            conn.commit()
+            flash("Coupon saved.", "success")
+        else:
+            flash("Code and value are required.", "error")
+    rows = conn.execute("SELECT * FROM coupons ORDER BY id DESC").fetchall()
+    conn.close()
+    return render_template("admin/coupons.html", coupons=rows, active="coupons")
+
+
+@app.route("/admin/coupons/<int:coupon_id>/toggle", methods=["POST"])
+@admin_required
+def admin_coupon_toggle(coupon_id):
+    if not check_csrf():
+        abort(400)
+    conn = get_db()
+    conn.execute("UPDATE coupons SET active = 1 - active WHERE id = ?", (coupon_id,))
+    conn.commit()
+    conn.close()
+    return redirect(url_for("admin_coupons"))
+
+
+# ================================================================ seed demo
+def make_svg(name, seed_text):
+    hue = sum(ord(c) for c in seed_text) % 360
+    initials = "".join(w[0] for w in name.split()[:2]).upper() or "P"
+    return """<svg xmlns="http://www.w3.org/2000/svg" width="600" height="750" viewBox="0 0 600 750">
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="hsl({hue},18%,12%)"/>
+<stop offset="1" stop-color="hsl({hue2},22%,6%)"/>
+</linearGradient>
+<radialGradient id="r" cx="0.3" cy="0.15" r="0.8">
+<stop offset="0" stop-color="#d4af37" stop-opacity="0.20"/>
+<stop offset="1" stop-color="#d4af37" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<rect width="600" height="750" fill="url(#g)"/>
+<rect width="600" height="750" fill="url(#r)"/>
+<g stroke="#d4af37" stroke-opacity="0.06" stroke-width="1">
+<path d="M-100 600 L700 100"/><path d="M-100 680 L700 180"/><path d="M-100 520 L700 20"/>
+</g>
+<circle cx="300" cy="330" r="118" fill="none" stroke="#d4af37" stroke-opacity="0.28" stroke-width="1.5"/>
+<text x="300" y="365" text-anchor="middle" font-family="Inter,Arial,sans-serif"
+font-size="96" font-weight="600" fill="#d4af37" fill-opacity="0.85">{initials}</text>
+<text x="300" y="640" text-anchor="middle" font-family="Inter,Arial,sans-serif"
+font-size="17" letter-spacing="6" fill="#8a8578">PANGANI</text>
+</svg>""".format(hue=hue, hue2=(hue + 24) % 360, initials=initials)
+
+
+SEED_PRODUCTS = [
+    # name, brand, category slug, price, sale, stock, rating, reviews, sold, featured
+    ("Aurora Pod Kit 900mAh", "Aurora", "vapes-liquids", 4200, 3600, 24, 4.6, 218, 940, 1),
+    ("Midnight Tobacco 30ml", "Pangani House", "vapes-liquids", 1800, None, 60, 4.4, 133, 610, 0),
+    ("Gold Series Mesh Coils (5pk)", "Aurora", "vapes-liquids", 1200, 999, 8, 4.2, 76, 320, 0),
+    ("Onyx Disposable 6000 Puffs", "Onyx", "vapes-liquids", 900, 750, 0, 4.0, 54, 480, 0),
+    ("Vapour Craft RTA 24mm", "Vapour Craft", "vapes-liquids", 5600, 4900, 11, 4.7, 41, 160, 1),
+    ("Mango Ice 30ml", "Pangani House", "vapes-liquids", 1800, 1500, 40, 4.5, 92, 520, 0),
+
+    ("Samsung Galaxy A17 128GB", "Samsung", "phones-tablets", 21800, 19999, 14, 4.4, 1204, 3100, 1),
+    ("Tecno Spark 30C 128GB", "Tecno", "phones-tablets", 15999, 14299, 22, 4.2, 866, 2400, 0),
+    ("Infinix Hot 60i 256GB", "Infinix", "phones-tablets", 24999, 22499, 9, 4.3, 402, 1180, 0),
+    ("Redmi A5 64GB", "Xiaomi", "phones-tablets", 10999, 9499, 31, 4.1, 2310, 5200, 0),
+    ("Apple iPhone 16 128GB", "Apple", "phones-tablets", 129999, 119999, 5, 4.8, 322, 640, 1),
+    ("Oraimo 20000mAh Power Bank", "Oraimo", "phones-tablets", 3499, 2799, 48, 4.5, 1890, 4100, 0),
+
+    ("Vision Plus 43\" QLED Smart TV", "Vision Plus", "electronics-audio", 29999, 24999, 7, 4.3, 611, 980, 1),
+    ("Hisense 2.1CH Soundbar 140W", "Hisense", "electronics-audio", 12800, 9999, 12, 4.2, 340, 720, 0),
+    ("JBL Go 4 Bluetooth Speaker", "JBL", "electronics-audio", 6800, 5999, 19, 4.6, 512, 1300, 0),
+    ("Amtec 32\" Android TV", "Amtec", "electronics-audio", 13999, 11999, 15, 4.0, 288, 640, 0),
+    ("Sony WH-CH520 Headphones", "Sony", "electronics-audio", 8900, 7499, 10, 4.5, 431, 880, 0),
+
+    ("HP 15 Core i5 8GB/512GB", "HP", "computing", 72999, 64999, 6, 4.4, 218, 410, 1),
+    ("Lenovo IdeaPad Slim 3", "Lenovo", "computing", 58999, 52999, 8, 4.3, 176, 330, 0),
+    ("Logitech M185 Wireless Mouse", "Logitech", "computing", 1899, 1499, 64, 4.6, 1420, 3600, 0),
+    ("Sandisk 128GB Flash Drive", "Sandisk", "computing", 1599, 1199, 90, 4.5, 2100, 5400, 0),
+    ("Dell 24\" IPS Monitor", "Dell", "computing", 18999, 16999, 11, 4.4, 302, 610, 0),
+
+    ("3-Tier Shoe Rack Organiser", "CYFAZA", "home-office", 2499, 1899, 26, 4.1, 388, 940, 0),
+    ("Stainless Steel Dish Rack", "RahaLife", "home-office", 3299, 2599, 18, 4.2, 210, 520, 0),
+    ("2L Vacuum Flask", "Sundabest", "home-office", 1799, 1399, 44, 4.3, 701, 1700, 0),
+    ("Non-Stick Cookware Set 5pc", "Ramtons", "home-office", 8900, 7499, 9, 4.0, 143, 280, 0),
+
+    ("Von 136L Double Door Fridge", "Von", "appliances", 43999, 36999, 5, 4.3, 1470, 2100, 1),
+    ("Hisense 7.5kg Twin Tub Washer", "Hisense", "appliances", 31999, 27999, 4, 4.4, 1735, 1900, 0),
+    ("Ramtons Digital Microwave 20L", "Ramtons", "appliances", 14999, 12499, 10, 4.3, 1898, 2400, 0),
+    ("Sonar 2L Electric Kettle", "Sonar", "appliances", 2199, 1799, 52, 4.2, 4408, 6200, 0),
+
+    ("Nivea UV Face Sunscreen SPF50", "Nivea", "health-beauty", 1499, 1199, 37, 4.4, 9771, 12000, 1),
+    ("Garnier Vitamin C Serum 30ml", "Garnier", "health-beauty", 1750, 1399, 28, 4.3, 6993, 8100, 0),
+    ("Maybelline Matte Lipstick", "Maybelline", "health-beauty", 1199, 899, 45, 4.2, 1203, 2600, 0),
+
+    ("Cotton Checked Boxers 6pc", "Fashion", "fashion", 1299, 999, 33, 3.9, 8773, 9400, 0),
+    ("Men's Slim Fit Chinos", "Fashion", "fashion", 2499, 1899, 21, 4.0, 640, 1500, 0),
+    ("Women's Canvas Tote Bag", "Fashion", "fashion", 1999, 1499, 17, 4.2, 388, 820, 0),
+
+    ("PS5 DualSense Controller", "Sony", "gaming", 12999, 11499, 6, 4.7, 512, 780, 1),
+    ("Gaming Headset RGB 7.1", "Generic", "gaming", 4599, 3499, 14, 4.1, 298, 640, 0),
+
+    ("Rice 5kg Premium Pishori", "Pangani Pantry", "supermarket", 899, 749, 80, 4.4, 1120, 3400, 0),
+    ("Cooking Oil 3L Sunflower", "Fresh Fri", "supermarket", 1099, 899, 60, 4.3, 860, 2100, 0),
+
+    ("Pampers Pants Junior 66pc", "Pampers", "baby-products", 1899, 1599, 25, 4.5, 899, 1800, 0),
+    ("Baby Stroller Foldable", "Generic", "baby-products", 8999, 7499, 7, 4.1, 210, 380, 0),
+
+    ("Adjustable Dumbbell Set 20kg", "Generic", "sports-outdoors", 7499, 5999, 9, 4.3, 340, 520, 0),
+    ("Yoga Mat 6mm Non-Slip", "Generic", "sports-outdoors", 1599, 1199, 40, 4.2, 610, 1400, 0),
+]
+
+
+def seed_demo():
+    conn = get_db()
+    cats = {r["slug"]: r["id"] for r in conn.execute("SELECT * FROM categories").fetchall()}
+    if conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"] > 0:
+        print("Products already exist — skipping seed.")
+        conn.close()
+        return
+    for name, brand, cslug, price, sale, stock, rating, rcount, sold, featured in SEED_PRODUCTS:
+        effective, discount = pricing_fields(price, sale)
+        fname = uuid.uuid4().hex + ".svg"
+        with open(os.path.join(UPLOAD_DIR, fname), "w") as fh:
+            fh.write(make_svg(name, name))
+        conn.execute(
+            "INSERT INTO products (name, slug, brand, category_id, price, sale_price, "
+            "compare_at_price, effective_price, discount_pct, description, specs, image, stock, "
+            "rating_avg, rating_count, sold_count, is_featured, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, slugify(name) + "-" + uuid.uuid4().hex[:4], brand, cats.get(cslug),
+             price, sale, price if sale else None, effective, discount,
+             "{} — genuine stock, checked before dispatch. Ships from Nairobi within 24 hours.".format(name),
+             json.dumps({"Brand": brand, "Warranty": "12 months", "Condition": "New"}),
+             fname, stock, rating, rcount, sold, featured, now_ms(), now_ms()))
+    # a flash sale
+    rows = conn.execute("SELECT id, price FROM products ORDER BY id LIMIT 4").fetchall()
+    for r in rows:
+        conn.execute(
+            "UPDATE products SET is_flash = 1, flash_price = ?, flash_ends_at = ?, flash_stock = 10 WHERE id = ?",
+            (round(r["price"] * 0.72, 0), now_ms() + 8 * 3600 * 1000, r["id"]))
+    conn.execute(
+        "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
+        "VALUES ('PANGA10', 'percent', 10, 2000, 1, 0)")
+    conn.execute(
+        "INSERT OR IGNORE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
+        "VALUES ('FREESHIP', 'flat', 200, 0, 1, 0)")
+    bump_version(conn)
+    conn.commit()
+    conn.close()
+    print("Seeded {} products.".format(len(SEED_PRODUCTS)))
+
+
+# ================================================================ errors
+@app.errorhandler(413)
+def too_large(_):
+    flash("That image is too large. Maximum size is 5 MB.", "error")
+    return redirect(request.referrer or url_for("admin_products"))
+
+
+@app.errorhandler(404)
+def not_found(_):
+    return render_template("404.html"), 404
+
+
+if __name__ == "__main__":
+    init_db()
+    if "--seed" in sys.argv:
+        seed_demo()
+    print("Pillow: {}".format("on" if PIL_AVAILABLE else "off"))
+    app.run(host="0.0.0.0", port=5000, threaded=True, debug=False)

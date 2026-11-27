@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>{% block title %}Pangani — Kenya's Online Marketplace{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9z"/></symbol>
+  <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2l2.4 11h10L20 7H6"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="m4 11 8-7 8 7"/><path d="M6 10v10h12V10"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></symbol>
+  <symbol id="i-truck" viewBox="0 0 24 24"><path d="M3 6h11v9H3z"/><path d="M14 9h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.4 3 7.4 7 9 4-1.6 7-4.6 7-9V6z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+</svg>
+
+<div class="topbar">
+  <div class="wrap topbar-inner">
+    <span class="topbar-left">Free delivery on orders over {{ free_over|money }} · Nairobi same-day</span>
+    <nav class="topbar-links">
+      <a href="{{ url_for('track') }}">Track Order</a>
+      <a href="{{ url_for('flash_sales') }}">Flash Sales</a>
+      <a href="#footer">Help</a>
+      <a href="https://wa.me/254791563876" target="_blank" rel="noopener">WhatsApp</a>
+      <a href="tel:+254791563876">Call</a>
+    </nav>
+  </div>
+</div>
+
+<header class="site-header">
+  <div class="wrap header-main">
+    <button class="icon-btn mobile-only" id="nav-toggle" aria-label="Menu">
+      <svg><use href="#i-grid"/></svg>
+    </button>
+
+    <a class="wordmark" href="{{ url_for('index') }}">
+      <span class="mark">P</span>
+      <span class="wordmark-text">Pangani<em>Market</em></span>
+    </a>
+
+    <form class="searchbar" action="{{ url_for('search') }}" method="get" role="search">
+      <input class="search-input" type="search" name="q" placeholder="Search products, brands and categories"
+             value="{{ query if query is defined else '' }}" aria-label="Search">
+      <button class="search-btn" type="submit" aria-label="Search">
+        <svg><use href="#i-search"/></svg>
+      </button>
+    </form>
+
+    <div class="header-actions">
+      <div class="account-menu">
+        <button class="hbtn" type="button" id="account-toggle">
+          <svg><use href="#i-user"/></svg>
+          <span class="hbtn-text">
+            {% if me %}<small>Hi, {{ me['name'].split()[0] }}</small><strong>Account</strong>
+            {% else %}<small>Sign in</small><strong>Account</strong>{% endif %}
+          </span>
+        </button>
+        <div class="dropdown" id="account-dropdown">
+          {% if me %}
+            <a href="{{ url_for('account') }}">My Account</a>
+            <a href="{{ url_for('account_orders') }}">Orders</a>
+            <a href="{{ url_for('account_wishlist') }}">Wishlist</a>
+            <a href="{{ url_for('account_addresses') }}">Addresses</a>
+            <a class="danger" href="{{ url_for('logout') }}">Sign Out</a>
+          {% else %}
+            <a href="{{ url_for('login') }}">Sign In</a>
+            <a href="{{ url_for('register') }}">Create Account</a>
+            <a href="{{ url_for('track') }}">Track Order</a>
+            <a href="{{ url_for('admin_login') }}">Admin</a>
+          {% endif %}
+        </div>
+      </div>
+
+      <a class="hbtn" href="{{ url_for('account_wishlist') if me else url_for('login', next='/account/wishlist') }}">
+        <svg><use href="#i-heart"/></svg>
+        <span class="hbtn-text"><small>Saved</small><strong>Wishlist</strong></span>
+      </a>
+
+      <a class="hbtn cart-btn" href="{{ url_for('cart') }}">
+        <svg><use href="#i-cart"/></svg>
+        <span class="hbtn-text"><small>My</small><strong>Cart</strong></span>
+        <span class="cart-badge" id="cart-badge">{{ cart_count }}</span>
+      </a>
+    </div>
+  </div>
+
+  <nav class="catnav" id="catnav">
+    <div class="wrap catnav-inner">
+      <a class="catnav-item catnav-all" href="{{ url_for('search') }}">All Categories</a>
+      {% for c in nav_categories %}
+        <a class="catnav-item" href="{{ url_for('category', slug=c['slug']) }}">{{ c['name'] }}</a>
+      {% endfor %}
+      <a class="catnav-item catnav-hot" href="{{ url_for('flash_sales') }}">Flash Sales</a>
+    </div>
+  </nav>
+</header>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    <div class="wrap flash-stack">
+      {% for category, message in messages %}
+        <div class="flash flash-{{ category }}">{{ message }}
+          <button class="flash-close" onclick="this.parentNode.remove()" aria-label="Dismiss">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}
+
+<main class="{% block main_class %}wrap main{% endblock %}">
+  {% block content %}{% endblock %}
+</main>
+
+<footer class="site-footer" id="footer">
+  <div class="wrap footer-top">
+    <div class="footer-brandcol">
+      <a class="wordmark" href="{{ url_for('index') }}">
+        <span class="mark">P</span>
+        <span class="wordmark-text">Pangani<em>Market</em></span>
+      </a>
+      <p class="footer-blurb">
+        Kenya's curated marketplace. Genuine stock, honest prices, delivery you can track.
+      </p>
+      <form class="newsletter" method="post" action="{{ url_for('newsletter') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="next" value="{{ request.path }}">
+        <input class="input" type="email" name="email" placeholder="Email for deals" required>
+        <button class="btn btn-gold" type="submit">Subscribe</button>
+      </form>
+    </div>
+
+    <div class="footer-col">
+      <h4>Shop</h4>
+      {% for c in nav_categories[:6] %}
+        <a href="{{ url_for('category', slug=c['slug']) }}">{{ c['name'] }}</a>
+      {% endfor %}
+    </div>
+
+    <div class="footer-col">
+      <h4>Account</h4>
+      <a href="{{ url_for('account') }}">My Account</a>
+      <a href="{{ url_for('account_orders') }}">Orders</a>
+      <a href="{{ url_for('account_wishlist') }}">Wishlist</a>
+      <a href="{{ url_for('track') }}">Track Order</a>
+    </div>
+
+    <div class="footer-col">
+      <h4>Help</h4>
+      <a href="{{ url_for('track') }}">Delivery &amp; Tracking</a>
+      <a href="#">Returns &amp; Refunds</a>
+      <a href="#">Payment Options</a>
+      <a href="{{ url_for('admin_login') }}">Vendor / Admin</a>
+    </div>
+
+    <div class="footer-col">
+      <h4>Contact</h4>
+      <p class="footer-text">Nairobi, Kenya</p>
+      <p class="footer-text"><a href="tel:+254791563876">+254 791 563 876</a></p>
+      <p class="footer-text"><a href="https://wa.me/254791563876" target="_blank" rel="noopener">WhatsApp support</a></p>
+      <p class="footer-text">hello@pangani.market</p>
+      <div class="pay-row">
+        <span class="pay-chip">M-Pesa</span>
+        <span class="pay-chip">Visa</span>
+        <span class="pay-chip">Mastercard</span>
+        <span class="pay-chip">COD</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap footer-bottom">
+    <p>&copy; {{ year }} Pangani Market. All rights reserved.</p>
+    <p>Prices in Kenyan Shillings. Strictly 18+ for age-restricted items.</p>
+  </div>
+</footer>
+
+<nav class="mobile-nav">
+  <a href="{{ url_for('index') }}"><svg><use href="#i-home"/></svg><span>Home</span></a>
+  <a href="{{ url_for('search') }}"><svg><use href="#i-grid"/></svg><span>Browse</span></a>
+  <a href="{{ url_for('cart') }}" class="mn-cart"><svg><use href="#i-cart"/></svg><span>Cart</span>
+    <span class="cart-badge" id="cart-badge-mobile">{{ cart_count }}</span></a>
+  <a href="{{ url_for('account') if me else url_for('login') }}"><svg><use href="#i-user"/></svg><span>Account</span></a>
+</nav>
+
+<script>
+(function () {
+  var acc = document.getElementById('account-toggle');
+  var dd = document.getElementById('account-dropdown');
+  if (acc && dd) {
+    acc.addEventListener('click', function (e) { e.stopPropagation(); dd.classList.toggle('open'); });
+    document.addEventListener('click', function () { dd.classList.remove('open'); });
+  }
+  var navToggle = document.getElementById('nav-toggle');
+  var catnav = document.getElementById('catnav');
+  if (navToggle && catnav) {
+    navToggle.addEventListener('click', function () { catnav.classList.toggle('open'); });
+  }
+
+  // live catalog sync — 20s, version gated
+  function money(n) {
+    return 'KSh ' + Number(n).toLocaleString('en-KE', { maximumFractionDigits: 0 });
+  }
+  var knownVersion = null;
+  function syncCatalog() {
+    fetch('/api/products', { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (knownVersion === null) { knownVersion = data.version; return; }
+        if (data.version === knownVersion) return;
+        knownVersion = data.version;
+        data.products.forEach(function (p) {
+          var card = document.querySelector('.pcard[data-product-id="' + p.id + '"]');
+          if (!card) return;
+          var priceEl = card.querySelector('.price');
+          if (priceEl) priceEl.textContent = money(p.effective_price);
+          var compareEl = card.querySelector('.compare');
+          if (compareEl) {
+            if (p.compare_at_price) {
+              compareEl.textContent = money(p.compare_at_price);
+              compareEl.style.display = '';
+            } else {
+              compareEl.style.display = 'none';
+            }
+          }
+          var discEl = card.querySelector('.disc');
+          if (discEl) {
+            if (p.discount_pct) { discEl.textContent = '-' + p.discount_pct + '%'; discEl.style.display = ''; }
+            else { discEl.style.display = 'none'; }
+          }
+          var addBtn = card.querySelector('.pcard-add button');
+          if (addBtn) {
+            addBtn.disabled = p.sold_out;
+            addBtn.innerHTML = p.sold_out ? 'Sold Out' : 'Add to Cart';
+          }
+          var stockEl = card.querySelector('.pcard-stock');
+          if (stockEl) stockEl.style.display = p.low_stock ? '' : 'none';
+        });
+        fetch('/api/cart/count').then(function (r) { return r.json(); }).then(function (d) {
+          document.querySelectorAll('#cart-badge, #cart-badge-mobile').forEach(function (b) {
+            b.textContent = d.count;
+          });
+        });
+      })
+      .catch(function () {});
+  }
+  syncCatalog();
+  setInterval(syncCatalog, 20000);
+})();
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

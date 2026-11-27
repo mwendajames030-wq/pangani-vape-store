@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% from "_macros.html" import price %}
+{% block title %}Cart — Pangani Market{% endblock %}
+
+{% block content %}
+
+<nav class="breadcrumb">
+  <a href="{{ url_for('index') }}">Home</a>
+  <svg><use href="#i-chev"/></svg>
+  <span>Cart</span>
+</nav>
+
+<h1 class="page-title">Shopping Cart</h1>
+
+{% if not items %}
+<div class="empty">
+  <p class="empty-title">Your cart is empty.</p>
+  <p class="empty-sub">Browse the catalog and add something you love.</p>
+  <a class="btn btn-gold" href="{{ url_for('search') }}">Start shopping</a>
+</div>
+{% else %}
+
+<div class="cart-layout">
+  <div class="cart-main">
+    <div class="cart-head">
+      <span>{{ items|length }} item{{ '' if items|length == 1 else 's' }}</span>
+      <span>Price</span>
+      <span>Qty</span>
+      <span>Total</span>
+    </div>
+
+    {% for item in items %}
+    <div class="cart-row">
+      <div class="cart-prod">
+        <a class="cart-thumb" href="{{ url_for('product_detail', product_id=item.id) }}">
+          {% if item.image %}
+            <img src="{{ url_for('static', filename='uploads/' ~ item.image) }}" alt="">
+          {% else %}
+            <span class="ph">{{ item.name[0]|upper }}</span>
+          {% endif %}
+        </a>
+        <div>
+          <a class="cart-name" href="{{ url_for('product_detail', product_id=item.id) }}">{{ item.name }}</a>
+          {% if item.brand %}<p class="dim small">{{ item.brand }}</p>{% endif %}
+          {% if item.low_stock %}<p class="cart-warn">Only {{ item.stock }} left</p>{% endif %}
+          <form method="post" action="{{ url_for('cart_remove', item_id=item.item_id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="link-btn danger" type="submit">Remove</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="cart-price">{{ item.effective_price|money }}</div>
+
+      <form class="cart-qty" method="post" action="{{ url_for('cart_update', item_id=item.item_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" name="qty" value="{{ item.qty - 1 }}" class="qty-btn">−</button>
+        <span>{{ item.qty }}</span>
+        <button type="submit" name="qty" value="{{ item.qty + 1 }}" class="qty-btn">+</button>
+      </form>
+
+      <div class="cart-total">{{ item.line_total|money }}</div>
+    </div>
+    {% endfor %}
+
+    <a class="back-link" href="{{ url_for('search') }}">← Continue shopping</a>
+  </div>
+
+  <aside class="summary">
+    <h2 class="summary-title">Order Summary</h2>
+
+    <form class="coupon-form" method="post" action="{{ url_for('cart_coupon') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input class="input" type="text" name="code" placeholder="Coupon code"
+             value="{{ totals.coupon.code if totals.coupon else '' }}">
+      <button class="btn btn-ghost" type="submit">Apply</button>
+    </form>
+    {% if totals.coupon %}
+      <form method="post" action="{{ url_for('cart_coupon_remove') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="link-btn" type="submit">Remove {{ totals.coupon.code }}</button>
+      </form>
+    {% endif %}
+
+    <div class="summary-row"><span>Subtotal</span><span>{{ totals.subtotal|money }}</span></div>
+    <div class="summary-row">
+      <span>Delivery</span>
+      <span>{{ 'Free' if totals.shipping == 0 else totals.shipping|money }}</span>
+    </div>
+    {% if totals.discount %}
+      <div class="summary-row discount"><span>Discount</span><span>− {{ totals.discount|money }}</span></div>
+    {% endif %}
+
+    {% if not totals.free_shipping %}
+      <p class="summary-hint">Add {{ totals.remaining_for_free|money }} more for free delivery.</p>
+    {% endif %}
+
+    <div class="summary-total"><span>Total</span><span>{{ totals.total|money }}</span></div>
+
+    <a class="btn btn-gold btn-block btn-lg" href="{{ url_for('checkout') }}">Proceed to Checkout</a>
+    <p class="summary-note">Secure checkout · Pay on delivery available</p>
+  </aside>
+</div>
+
+{% endif %}
+{% endblock %}

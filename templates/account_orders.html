@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}My Orders — Pangani Market{% endblock %}
+
+{% block content %}
+<h1 class="page-title">My Orders</h1>
+
+<div class="account-layout">
+  {% include "account/_nav.html" %}
+
+  <div class="account-main">
+    <section class="panel">
+      {% if orders %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Order</th><th>Date</th><th>Items</th><th>Total</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            {% for o in orders %}
+            <tr>
+              <td class="mono">{{ o['code'] }}</td>
+              <td>{{ o['created_at']|dshort }}</td>
+              <td>{{ o['city'] or '—' }}</td>
+              <td>{{ o['total']|money }}</td>
+              <td><span class="status-pill status-{{ o['status'] }}">{{ o['status']|capitalize }}</span></td>
+              <td><a class="gold-link" href="{{ url_for('order_view', code=o['code']) }}">Details</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty">
+        <p class="empty-title">No orders yet.</p>
+        <p class="empty-sub">When you place an order it will appear here.</p>
+        <a class="btn btn-gold" href="{{ url_for('search') }}">Browse products</a>
+      </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

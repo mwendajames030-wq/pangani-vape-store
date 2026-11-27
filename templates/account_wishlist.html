@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import product_card %}
+{% block title %}My Wishlist — Pangani Market{% endblock %}
+
+{% block content %}
+<h1 class="page-title">My Wishlist</h1>
+
+<div class="account-layout">
+  {% include "account/_nav.html" %}
+
+  <div class="account-main">
+    {% if products %}
+    <div class="grid">
+      {% for p in products %}{{ product_card(p) }}{% endfor %}
+    </div>
+    {% else %}
+    <div class="empty">
+      <p class="empty-title">Nothing saved yet.</p>
+      <p class="empty-sub">Tap the heart on any product to keep it here.</p>
+      <a class="btn btn-gold" href="{{ url_for('search') }}">Find something</a>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

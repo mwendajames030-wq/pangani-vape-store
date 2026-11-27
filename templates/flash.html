@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_macros.html" import product_card %}
+{% block title %}Flash Sales — Pangani Market{% endblock %}
+
+{% block content %}
+
+<nav class="breadcrumb">
+  <a href="{{ url_for('index') }}">Home</a>
+  <svg><use href="#i-chev"/></svg>
+  <span>Flash Sales</span>
+</nav>
+
+<div class="flash-hero">
+  <div>
+    <span class="hero-kicker">Limited time</span>
+    <h1 class="page-title">Flash Sales <span class="live-dot"></span></h1>
+    <p class="dim">Deep discounts, limited units. The clock does not pause.</p>
+  </div>
+  {% if flash_end %}
+  <div class="countdown countdown-lg" data-end="{{ flash_end }}">
+    <span class="cd-cell"><b data-cd="h">00</b><i>h</i></span>
+    <span class="cd-cell"><b data-cd="m">00</b><i>m</i></span>
+    <span class="cd-cell"><b data-cd="s">00</b><i>s</i></span>
+  </div>
+  {% endif %}
+</div>
+
+{% if products %}
+<div class="grid">
+  {% for p in products %}{{ product_card(p) }}{% endfor %}
+</div>
+{% else %}
+<div class="empty">
+  <p class="empty-title">No flash deals right now.</p>
+  <p class="empty-sub">Check back soon — new drops every few hours.</p>
+  <a class="btn btn-gold" href="{{ url_for('search') }}">Browse everything</a>
+</div>
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('.countdown').forEach(function (el) {
+  var end = parseInt(el.dataset.end, 10);
+  var h = el.querySelector('[data-cd="h"]'), m = el.querySelector('[data-cd="m"]'), s = el.querySelector('[data-cd="s"]');
+  function tick() {
+    var sec = Math.floor(Math.max(0, end - Date.now()) / 1000);
+    h.textContent = String(Math.floor(sec / 3600)).padStart(2, '0');
+    m.textContent = String(Math.floor(sec % 3600 / 60)).padStart(2, '0');
+    s.textContent = String(sec % 60).padStart(2, '0');
+  }
+  tick(); setInterval(tick, 1000);
+});
+</script>
+{% endblock %}

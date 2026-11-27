@@ -1,0 +1,57 @@
+{% macro stars(avg, count=0, small=false) %}
+  <span class="stars {{ 'stars-sm' if small }}">
+    {%- set full = avg|round(0, 'floor')|int -%}
+    {%- for i in range(1, 6) -%}
+      <svg class="star {{ 'on' if i <= full }}" viewBox="0 0 24 24"><use href="#i-star"/></svg>
+    {%- endfor -%}
+    {%- if avg %}<span class="stars-num">{{ '%.1f'|format(avg) }}</span>{% endif -%}
+    {%- if count %}<span class="stars-count">({{ count }})</span>{% endif -%}
+  </span>
+{% endmacro %}
+
+{% macro price(p, big=false) %}
+  <div class="price-block {{ 'price-block-lg' if big }}">
+    <span class="price">{{ p.effective_price|money }}</span>
+    {% if p.compare_at_price and p.compare_at_price > p.effective_price %}
+      <span class="compare">{{ p.compare_at_price|money }}</span>
+      <span class="disc">-{{ p.discount_pct }}%</span>
+    {% endif %}
+  </div>
+{% endmacro %}
+
+{% macro stock_badge(p) %}
+  {% if p.sold_out %}<span class="badge badge-out">Sold Out</span>
+  {% elif p.low_stock %}<span class="badge badge-low">Only {{ p.stock }} left</span>
+  {% else %}<span class="badge badge-in">In Stock</span>{% endif %}
+{% endmacro %}
+
+{% macro product_card(p) %}
+<article class="pcard" data-product-id="{{ p.id }}">
+  <a class="pcard-media" href="{{ url_for('product_detail', product_id=p.id) }}">
+    {% if p.image %}
+      <img src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="{{ p.name }}" loading="lazy">
+    {% else %}
+      <div class="ph">{{ p.name[0]|upper }}</div>
+    {% endif %}
+    {% if p.flash_active %}<span class="ribbon ribbon-flash">Flash</span>
+    {% elif p.discount_pct %}<span class="ribbon">-{{ p.discount_pct }}%</span>{% endif %}
+    {% if p.sold_out %}<span class="soldout-veil">Sold Out</span>{% endif %}
+  </a>
+  <div class="pcard-body">
+    {% if p.brand %}<p class="pcard-brand">{{ p.brand }}</p>{% endif %}
+    <h3 class="pcard-name"><a href="{{ url_for('product_detail', product_id=p.id) }}">{{ p.name }}</a></h3>
+    {{ stars(p.rating_avg, p.rating_count, true) }}
+    {{ price(p) }}
+    {% if p.low_stock and not p.sold_out %}
+      <p class="pcard-stock">Only {{ p.stock }} left</p>
+    {% endif %}
+  </div>
+  <form class="pcard-add" method="post" action="{{ url_for('cart_add', product_id=p.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ request.path }}">
+    <button type="submit" {{ 'disabled' if p.sold_out }}>
+      <svg><use href="#i-cart"/></svg> {{ 'Sold Out' if p.sold_out else 'Add to Cart' }}
+    </button>
+  </form>
+</article>
+{% endmacro %}

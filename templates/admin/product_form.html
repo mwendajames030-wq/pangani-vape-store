@@ -1,0 +1,128 @@
+{% extends "admin/_layout.html" %}
+{% block title %}{{ 'Edit' if p else 'New' }} Product — Pangani Admin{% endblock %}
+{% block heading %}{{ 'Edit Product' if p else 'New Product' }}{% endblock %}
+{% block subheading %}{{ p.name if p else 'Add an item to the catalog' }}{% endblock %}
+{% block actions %}
+  <a class="btn btn-ghost" href="{{ url_for('admin_products') }}">← Back to products</a>
+{% endblock %}
+
+{% block content %}
+<div class="admin-cols admin-cols-form">
+  <form class="panel form" method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <h2 class="panel-title">Basics</h2>
+    <label class="field">
+      <span class="field-label">Product name</span>
+      <input class="input" type="text" name="name" required value="{{ p.name if p else '' }}">
+    </label>
+    <div class="field-row">
+      <label class="field">
+        <span class="field-label">Brand</span>
+        <input class="input" type="text" name="brand" value="{{ p.brand if p and p.brand else '' }}">
+      </label>
+      <label class="field">
+        <span class="field-label">Category</span>
+        <select class="input" name="category_id">
+          <option value="">— None —</option>
+          {% for c in categories %}
+            <option value="{{ c['id'] }}" {{ 'selected' if p and p.category_id == c['id'] }}>{{ c['name'] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+
+    <h2 class="panel-title">Pricing</h2>
+    <div class="field-row">
+      <label class="field">
+        <span class="field-label">Price (KSh)</span>
+        <input class="input" type="number" name="price" min="1" step="1" required
+               value="{{ p.base_price|int if p else '' }}">
+      </label>
+      <label class="field">
+        <span class="field-label">Sale price (optional)</span>
+        <input class="input" type="number" name="sale_price" min="0" step="1"
+               value="{{ p.sale_price|int if p and p.sale_price else '' }}">
+      </label>
+    </div>
+    <label class="field">
+      <span class="field-label">Compare-at price (optional, shown struck through)</span>
+      <input class="input" type="number" name="compare_at_price" min="0" step="1"
+             value="{{ p.compare_at_price|int if p and p.compare_at_price else '' }}">
+    </label>
+
+    <h2 class="panel-title">Inventory</h2>
+    <label class="field">
+      <span class="field-label">Stock quantity</span>
+      <input class="input" type="number" name="stock" min="0" step="1" required
+             value="{{ p.stock if p else 0 }}">
+    </label>
+
+    <h2 class="panel-title">Details</h2>
+    <label class="field">
+      <span class="field-label">Description</span>
+      <textarea class="input textarea" name="description" rows="4">{{ p.description if p and p.description else '' }}</textarea>
+    </label>
+    <label class="field">
+      <span class="field-label">Specs (JSON object, e.g. {"Warranty": "12 months"})</span>
+      <textarea class="input textarea mono" name="specs" rows="3">{{ p.specs if p and p.specs else '' }}</textarea>
+    </label>
+
+    <h2 class="panel-title">Media</h2>
+    <label class="field">
+      <span class="field-label">Product image (JPG/PNG/WEBP, max 5 MB)</span>
+      <input class="input file-input" type="file" name="image" accept="image/*">
+    </label>
+
+    <label class="check">
+      <input type="checkbox" name="is_featured" {{ 'checked' if p and p.is_featured }}>
+      <span>Feature on homepage</span>
+    </label>
+
+    <button class="btn btn-gold btn-block btn-lg" type="submit">
+      {{ 'Save changes' if p else 'Create product' }}
+    </button>
+  </form>
+
+  <div class="admin-sidecol">
+    {% if p and p.image %}
+    <section class="panel">
+      <h2 class="panel-title">Current Image</h2>
+      <img class="preview-img" src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="">
+    </section>
+    {% endif %}
+
+    {% if p %}
+    <section class="panel">
+      <h2 class="panel-title">Live Status</h2>
+      <div class="kv"><span>Price</span><strong>{{ p.effective_price|money }}</strong></div>
+      <div class="kv"><span>Discount</span><strong>{{ p.discount_pct }}%</strong></div>
+      <div class="kv"><span>Stock</span><strong>{{ p.stock }}</strong></div>
+      <div class="kv"><span>Rating</span><strong>{{ '%.1f'|format(p.rating_avg) }} ({{ p.rating_count }})</strong></div>
+      <div class="kv"><span>Sold</span><strong>{{ p.sold_count }}</strong></div>
+      <div class="kv"><span>Updated</span><strong>{{ p.updated_at|dt }}</strong></div>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Price History</h2>
+      {% if history %}
+      <table class="table table-tight">
+        <thead><tr><th>From</th><th>To</th><th>When</th></tr></thead>
+        <tbody>
+          {% for h in history %}
+          <tr>
+            <td>{{ h['old_price']|money }}</td>
+            <td>{{ h['new_price']|money }}</td>
+            <td class="dim">{{ h['changed_at']|dt }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+        <p class="dim small">No price changes recorded.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

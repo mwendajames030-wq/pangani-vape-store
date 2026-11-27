@@ -1,0 +1,30 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Customers — Pangani Admin{% endblock %}
+{% block heading %}Customers{% endblock %}
+{% block subheading %}{{ users|length }} registered accounts{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>Name</th><th>Email</th><th>Phone</th><th>Orders</th><th>Spent</th><th>Joined</th></tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+        <tr>
+          <td class="cell-strong">{{ u['name'] }}</td>
+          <td>{{ u['email'] }}</td>
+          <td>{{ u['phone'] or '—' }}</td>
+          <td>{{ u['order_count'] }}</td>
+          <td>{{ u['spent']|money }}</td>
+          <td class="dim">{{ u['created_at']|dshort }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="dim">No customers yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

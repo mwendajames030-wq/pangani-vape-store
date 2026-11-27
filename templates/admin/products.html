@@ -1,0 +1,60 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Products — Pangani Admin{% endblock %}
+{% block heading %}Products{% endblock %}
+{% block subheading %}{{ products|length }} items in catalog{% endblock %}
+{% block actions %}
+  <form class="inline-search" method="get">
+    <input class="input input-sm" type="search" name="q" placeholder="Search name or brand" value="{{ q }}">
+    <button class="btn btn-ghost btn-sm" type="submit">Search</button>
+  </form>
+  <a class="btn btn-gold" href="{{ url_for('admin_product_new') }}">+ New Product</a>
+{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th></th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for p in products %}
+        <tr>
+          <td>
+            <div class="thumb-xs">
+              {% if p.image %}<img src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="">
+              {% else %}<span>{{ p.name[0]|upper }}</span>{% endif %}
+            </div>
+          </td>
+          <td>
+            <p class="cell-strong">{{ p.name }}</p>
+            <span class="dim small">{{ p.brand or '—' }}</span>
+          </td>
+          <td>{{ p.category_name or '—' }}</td>
+          <td>
+            {{ p.effective_price|money }}
+            {% if p.on_sale %}<br><span class="dim small"><s>{{ p.base_price|money }}</s></span>{% endif %}
+          </td>
+          <td>{{ p.stock }}</td>
+          <td>
+            {% if p.stock <= 0 %}<span class="badge badge-out">Sold Out</span>
+            {% elif p.stock <= 5 %}<span class="badge badge-low">Low</span>
+            {% else %}<span class="badge badge-in">Active</span>{% endif %}
+          </td>
+          <td class="cell-actions">
+            <a class="gold-link" href="{{ url_for('admin_product_edit', product_id=p.id) }}">Edit</a>
+            <form method="post" action="{{ url_for('admin_product_delete', product_id=p.id) }}"
+                  onsubmit="return confirm('Delete this product?')">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="link-btn danger" type="submit">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="dim">No products found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

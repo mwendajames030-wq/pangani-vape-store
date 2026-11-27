@@ -1,0 +1,100 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Order {{ order['code'] }} — Pangani Admin{% endblock %}
+{% block heading %}Order {{ order['code'] }}{% endblock %}
+{% block subheading %}Placed {{ order['created_at']|dt }}{% endblock %}
+{% block actions %}
+  <a class="btn btn-ghost" href="{{ url_for('admin_orders') }}">← All orders</a>
+{% endblock %}
+
+{% block content %}
+<div class="admin-cols">
+  <div>
+    <section class="panel">
+      <div class="panel-head-row">
+        <h2 class="panel-title">Items</h2>
+        <span class="status-pill status-{{ order['status'] }}">{{ order['status']|capitalize }}</span>
+      </div>
+      <div class="mini-items">
+        {% for item in items %}
+        <div class="mini-item">
+          <div class="mini-thumb">
+            {% if item['image'] %}
+              <img src="{{ url_for('static', filename='uploads/' ~ item['image']) }}" alt="">
+            {% else %}<span>{{ item['name'][0]|upper }}</span>{% endif %}
+            <span class="mini-qty">{{ item['qty'] }}</span>
+          </div>
+          <div class="mini-info">
+            <p>{{ item['name'] }}</p>
+            <span class="dim">{{ item['unit_price']|money }} × {{ item['qty'] }}</span>
+          </div>
+          <span class="mini-total">{{ (item['unit_price'] * item['qty'])|money }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="summary-row"><span>Subtotal</span><span>{{ order['subtotal']|money }}</span></div>
+      <div class="summary-row"><span>Delivery</span><span>{{ order['shipping']|money }}</span></div>
+      {% if order['discount'] %}
+      <div class="summary-row discount"><span>Discount</span><span>− {{ order['discount']|money }}</span></div>
+      {% endif %}
+      <div class="summary-total"><span>Total</span><span>{{ order['total']|money }}</span></div>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Timeline</h2>
+      <ol class="timeline">
+        {% for e in events %}
+        <li class="timeline-step done">
+          <span class="timeline-dot"></span>
+          <div>
+            <strong>{{ e['status']|capitalize }}</strong>
+            <span class="dim">{{ e['created_at']|dt }} · {{ e['note'] }}</span>
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+  </div>
+
+  <div class="admin-sidecol">
+    <section class="panel">
+      <h2 class="panel-title">Update Status</h2>
+      <form method="post" class="form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label class="field">
+          <span class="field-label">New status</span>
+          <select class="input" name="status">
+            {% for s in statuses %}
+              <option value="{{ s }}" {{ 'selected' if s == order['status'] }}>{{ s|capitalize }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">Note (optional)</span>
+          <input class="input" type="text" name="note" placeholder="e.g. Dispatched with rider Brian">
+        </label>
+        <button class="btn btn-gold btn-block" type="submit">Save status</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Customer</h2>
+      <div class="kv"><span>Name</span><strong>{{ order['full_name'] }}</strong></div>
+      <div class="kv"><span>Email</span><strong>{{ order['email'] }}</strong></div>
+      <div class="kv"><span>Phone</span><strong>{{ order['phone'] }}</strong></div>
+      <div class="kv"><span>Payment</span><strong>{{ order['payment_method'] }}</strong></div>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Delivery</h2>
+      <p class="addr-block">
+        {{ order['street'] }}<br>
+        {{ order['city'] }}{% if order['county'] %}, {{ order['county'] }}{% endif %}
+      </p>
+      {% if order['note'] %}
+        <h3 class="summary-subtitle">Note</h3>
+        <p class="dim">{{ order['note'] }}</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

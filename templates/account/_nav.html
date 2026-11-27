@@ -1,0 +1,17 @@
+<aside class="account-nav">
+  <div class="account-id">
+    <span class="avatar">{{ me['name'][0]|upper }}</span>
+    <div>
+      <strong>{{ me['name'] }}</strong>
+      <span class="dim small">{{ me['email'] }}</span>
+    </div>
+  </div>
+  <nav>
+    <a class="{{ 'is-active' if active == 'overview' }}" href="{{ url_for('account') }}">Overview</a>
+    <a class="{{ 'is-active' if active == 'orders' }}" href="{{ url_for('account_orders') }}">Orders</a>
+    <a class="{{ 'is-active' if active == 'wishlist' }}" href="{{ url_for('account_wishlist') }}">Wishlist</a>
+    <a class="{{ 'is-active' if active == 'addresses' }}" href="{{ url_for('account_addresses') }}">Addresses</a>
+    <a class="{{ 'is-active' if active == 'reviews' }}" href="{{ url_for('account_reviews') }}">Reviews</a>
+    <a class="danger" href="{{ url_for('logout') }}">Sign Out</a>
+  </nav>
+</aside>

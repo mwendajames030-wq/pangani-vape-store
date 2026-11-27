@@ -1,0 +1,42 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Orders — Pangani Admin{% endblock %}
+{% block heading %}Orders{% endblock %}
+{% block subheading %}{{ orders|length }} order{{ '' if orders|length == 1 else 's' }}{% if status %} · {{ status|capitalize }}{% endif %}{% endblock %}
+
+{% block content %}
+<div class="filter-tabs">
+  <a class="{{ 'is-active' if not status }}" href="{{ url_for('admin_orders') }}">All</a>
+  {% for s in statuses %}
+    <a class="{{ 'is-active' if status == s }}" href="{{ url_for('admin_orders', status=s) }}">{{ s|capitalize }}</a>
+  {% endfor %}
+</div>
+
+<section class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>Order</th><th>Customer</th><th>Phone</th><th>Total</th><th>Payment</th><th>Status</th><th>Placed</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td class="mono">{{ o['code'] }}</td>
+          <td>
+            <p class="cell-strong">{{ o['full_name'] }}</p>
+            <span class="dim small">{{ o['email'] }}</span>
+          </td>
+          <td>{{ o['phone'] }}</td>
+          <td>{{ o['total']|money }}</td>
+          <td>{{ {'cod':'COD','mpesa':'M-Pesa','card':'Card'}.get(o['payment_method'], o['payment_method']) }}</td>
+          <td><span class="status-pill status-{{ o['status'] }}">{{ o['status']|capitalize }}</span></td>
+          <td class="dim">{{ o['created_at']|dshort }}</td>
+          <td><a class="gold-link" href="{{ url_for('admin_order', order_id=o['id']) }}">Open</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="dim">No orders here yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

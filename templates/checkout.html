@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block title %}Checkout — Pangani Market{% endblock %}
+
+{% block content %}
+
+<nav class="breadcrumb">
+  <a href="{{ url_for('cart') }}">Cart</a>
+  <svg><use href="#i-chev"/></svg>
+  <span>Checkout</span>
+</nav>
+
+<div class="steps">
+  <div class="step done"><span>1</span>Cart</div>
+  <div class="step active"><span>2</span>Delivery</div>
+  <div class="step"><span>3</span>Confirmation</div>
+</div>
+
+<h1 class="page-title">Checkout</h1>
+
+<div class="checkout-layout">
+  <form class="checkout-form" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <section class="panel">
+      <h2 class="panel-title">Delivery Details</h2>
+
+      {% if addresses %}
+      <div class="addr-picker">
+        {% for a in addresses %}
+        <label class="addr-option">
+          <input type="radio" name="address_id" value="{{ a['id'] }}"
+                 data-name="{{ a['full_name'] }}" data-phone="{{ a['phone'] }}"
+                 data-county="{{ a['county'] or '' }}" data-city="{{ a['city'] or '' }}"
+                 data-street="{{ a['street'] or '' }}"
+                 {{ 'checked' if loop.first }}>
+          <div>
+            <strong>{{ a['label'] or 'Address' }} — {{ a['full_name'] }}</strong>
+            <span>{{ a['street'] }}, {{ a['city'] }} {{ a['county'] }}</span>
+            <span class="dim">{{ a['phone'] }}</span>
+          </div>
+        </label>
+        {% endfor %}
+        <button class="link-btn" type="button" id="new-address-btn">+ Use a different address</button>
+      </div>
+      {% endif %}
+
+      <div class="form" id="address-fields">
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Full name</span>
+            <input class="input" type="text" name="full_name" required
+                   value="{{ form.get('full_name', me['name'] if me else '') }}">
+          </label>
+          <label class="field">
+            <span class="field-label">Phone</span>
+            <input class="input" type="tel" name="phone" required
+                   placeholder="07xx xxx xxx" value="{{ form.get('phone', me['phone'] if me and me['phone'] else '') }}">
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Email</span>
+          <input class="input" type="email" name="email" required
+                 value="{{ form.get('email', me['email'] if me else '') }}">
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">County</span>
+            <input class="input" type="text" name="county" value="{{ form.get('county', '') }}"
+                   placeholder="Nairobi">
+          </label>
+          <label class="field">
+            <span class="field-label">City / Town</span>
+            <input class="input" type="text" name="city" value="{{ form.get('city', '') }}"
+                   placeholder="Westlands">
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Street / Building / House</span>
+          <input class="input" type="text" name="street" required
+                 value="{{ form.get('street', '') }}" placeholder="e.g. Woodvale Grove, Apt 4B">
+        </label>
+
+        {% if me %}
+        <label class="check">
+          <input type="checkbox" name="save_address" checked>
+          <span>Save this address to my account</span>
+        </label>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Payment Method</h2>
+      <div class="pay-options">
+        <label class="pay-option">
+          <input type="radio" name="payment" value="cod" checked>
+          <div><strong>Cash on Delivery</strong><span>Pay the rider when it arrives</span></div>
+        </label>
+        <label class="pay-option">
+          <input type="radio" name="payment" value="mpesa">
+          <div><strong>M-Pesa</strong><span>Pay via STK push to your phone</span></div>
+        </label>
+        <label class="pay-option">
+          <input type="radio" name="payment" value="card">
+          <div><strong>Card</strong><span>Visa or Mastercard</span></div>
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Order note (optional)</span>
+        <textarea class="input textarea" name="note" rows="2"
+                  placeholder="Delivery instructions, gate code…">{{ form.get('note', '') }}</textarea>
+      </label>
+    </section>
+
+    <button class="btn btn-gold btn-block btn-lg" type="submit">Place Order · {{ totals.total|money }}</button>
+    <p class="summary-note center">By placing this order you accept our terms of sale.</p>
+  </form>
+
+  <aside class="summary">
+    <h2 class="summary-title">Your Order</h2>
+    <div class="mini-items">
+      {% for item in items %}
+      <div class="mini-item">
+        <div class="mini-thumb">
+          {% if item.image %}
+            <img src="{{ url_for('static', filename='uploads/' ~ item.image) }}" alt="">
+          {% else %}<span>{{ item.name[0]|upper }}</span>{% endif %}
+          <span class="mini-qty">{{ item.qty }}</span>
+        </div>
+        <div class="mini-info">
+          <p>{{ item.name }}</p>
+          <span class="dim">{{ item.effective_price|money }} × {{ item.qty }}</span>
+        </div>
+        <span class="mini-total">{{ item.line_total|money }}</span>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="summary-row"><span>Subtotal</span><span>{{ totals.subtotal|money }}</span></div>
+    <div class="summary-row"><span>Delivery</span><span>{{ 'Free' if totals.shipping == 0 else totals.shipping|money }}</span></div>
+    {% if totals.discount %}
+      <div class="summary-row discount"><span>Discount</span><span>− {{ totals.discount|money }}</span></div>
+    {% endif %}
+    <div class="summary-total"><span>Total</span><span>{{ totals.total|money }}</span></div>
+  </aside>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var radios = document.querySelectorAll('input[name="address_id"]');
+  var fields = document.getElementById('address-fields');
+  function fill(r) {
+    if (!r) return;
+    var map = { full_name: r.dataset.name, phone: r.dataset.phone,
+                county: r.dataset.county, city: r.dataset.city, street: r.dataset.street };
+    Object.keys(map).forEach(function (k) {
+      var el = fields.querySelector('[name="' + k + '"]');
+      if (el && map[k]) el.value = map[k];
+    });
+  }
+  radios.forEach(function (r) { r.addEventListener('change', function () { fill(r); }); });
+  var btn = document.getElementById('new-address-btn');
+  if (btn) btn.addEventListener('click', function () {
+    radios.forEach(function (r) { r.checked = false; });
+    fields.querySelectorAll('input[type="text"], input[type="tel"]').forEach(function (i) { i.value = ''; });
+    fields.querySelector('input[name="full_name"]').focus();
+  });
+})();
+</script>
+{% endblock %}

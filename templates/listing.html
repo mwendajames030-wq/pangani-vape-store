@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% from "_macros.html" import product_card, stars, price %}
+{% block title %}{{ title }} — Pangani Market{% endblock %}
+
+{% block content %}
+
+<nav class="breadcrumb">
+  <a href="{{ url_for('index') }}">Home</a>
+  <svg><use href="#i-chev"/></svg>
+  {% if cat %}<a href="{{ url_for('category', slug=cat['slug']) }}">{{ cat['name'] }}</a>
+  {% else %}<span>{{ title }}</span>{% endif %}
+</nav>
+
+<div class="listing">
+  <aside class="filters">
+    <form method="get" action="{{ base_url }}" id="filter-form">
+      {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+      <input type="hidden" name="sort" value="{{ filters.sort }}">
+
+      <div class="filter-block">
+        <h3>Category</h3>
+        <div class="filter-links">
+          {% for c in categories %}
+            <a class="{{ 'is-active' if cat and cat['id'] == c['id'] }}"
+               href="{{ url_for('category', slug=c['slug']) }}">{{ c['name'] }}</a>
+          {% endfor %}
+        </div>
+      </div>
+
+      {% if brands %}
+      <div class="filter-block">
+        <h3>Brand</h3>
+        <div class="filter-scroll">
+          {% for b in brands %}
+          <label class="check">
+            <input type="checkbox" name="brand" value="{{ b }}"
+                   {{ 'checked' if b in filters.brands }}>
+            <span>{{ b }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="filter-block">
+        <h3>Price (KSh)</h3>
+        <div class="range-row">
+          <input class="input input-sm" type="number" name="min" placeholder="Min" value="{{ filters.min }}" min="0">
+          <span>—</span>
+          <input class="input input-sm" type="number" name="max" placeholder="Max" value="{{ filters.max }}" min="0">
+        </div>
+      </div>
+
+      <div class="filter-block">
+        <h3>Discount</h3>
+        <div class="filter-links">
+          {% for d in [0, 10, 20, 30, 50] %}
+            <label class="check">
+              <input type="radio" name="discount" value="{{ d }}" {{ 'checked' if filters.discount == d }}>
+              <span>{{ 'Any' if d == 0 else d|string + '% or more' }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="filter-block">
+        <h3>Rating</h3>
+        <div class="filter-links">
+          {% for r in [0, 3, 4, 4.5] %}
+            <label class="check">
+              <input type="radio" name="rating" value="{{ r }}" {{ 'checked' if filters.rating == r }}>
+              <span>{{ 'Any' if r == 0 else r|string + ' & up' }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <button class="btn btn-gold btn-block" type="submit">Apply filters</button>
+      <a class="filter-reset" href="{{ base_url }}">Reset all</a>
+    </form>
+  </aside>
+
+  <section class="listing-main">
+    <div class="listing-bar">
+      <div>
+        <h1 class="listing-title">{{ title }}</h1>
+        <p class="listing-count">{{ total }} product{{ '' if total == 1 else 's' }} found</p>
+      </div>
+      <label class="sort-select">
+        <span>Sort by</span>
+        <select id="sort-select">
+          <option value="popularity" {{ 'selected' if filters.sort == 'popularity' }}>Popularity</option>
+          <option value="newest" {{ 'selected' if filters.sort == 'newest' }}>Newest</option>
+          <option value="price_asc" {{ 'selected' if filters.sort == 'price_asc' }}>Price: Low to High</option>
+          <option value="price_desc" {{ 'selected' if filters.sort == 'price_desc' }}>Price: High to Low</option>
+          <option value="rating" {{ 'selected' if filters.sort == 'rating' }}>Rating</option>
+          <option value="discount" {{ 'selected' if filters.sort == 'discount' }}>Biggest Discount</option>
+        </select>
+      </label>
+    </div>
+
+    {% if products %}
+    <div class="grid grid-listing">
+      {% for p in products %}{{ product_card(p) }}{% endfor %}
+    </div>
+
+    {% if pages > 1 %}
+    <nav class="pager">
+      {% set args = request.args.to_dict() %}
+      {% if page > 1 %}
+        {% set _ = args.update({'page': page - 1}) %}
+        <a class="pager-btn" href="{{ base_url }}?{{ args|urlencode }}">← Prev</a>
+      {% endif %}
+      {% for n in range(1, pages + 1) %}
+        {% if n == 1 or n == pages or (n >= page - 1 and n <= page + 1) %}
+          {% set _ = args.update({'page': n}) %}
+          <a class="pager-num {{ 'is-active' if n == page }}" href="{{ base_url }}?{{ args|urlencode }}">{{ n }}</a>
+        {% elif n == page - 2 or n == page + 2 %}
+          <span class="pager-gap">…</span>
+        {% endif %}
+      {% endfor %}
+      {% if page < pages %}
+        {% set _ = args.update({'page': page + 1}) %}
+        <a class="pager-btn" href="{{ base_url }}?{{ args|urlencode }}">Next →</a>
+      {% endif %}
+    </nav>
+    {% endif %}
+
+    {% else %}
+    <div class="empty">
+      <p class="empty-title">No products matched.</p>
+      <p class="empty-sub">Try removing a filter or searching a different term.</p>
+      <a class="btn btn-ghost" href="{{ base_url }}">Clear filters</a>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var select = document.getElementById('sort-select');
+  var form = document.getElementById('filter-form');
+  if (select && form) {
+    select.addEventListener('change', function () {
+      form.querySelector('input[name="sort"]').value = select.value;
+      form.submit();
+    });
+  }
+})();
+</script>
+{% endblock %}
