@@ -88,7 +88,7 @@
     {% if p and p.image %}
     <section class="panel">
       <h2 class="panel-title">Current Image</h2>
-      <img class="preview-img" src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="">
+      <img class="preview-img" src="{{ product_img(p.image) }}" alt="">
     </section>
     {% endif %}
 

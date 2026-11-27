@@ -19,7 +19,7 @@
         <div class="mini-item">
           <div class="mini-thumb">
             {% if item['image'] %}
-              <img src="{{ url_for('static', filename='uploads/' ~ item['image']) }}" alt="">
+              <img src="{{ product_img(item['image']) }}" alt="">
             {% else %}<span>{{ item['name'][0]|upper }}</span>{% endif %}
             <span class="mini-qty">{{ item['qty'] }}</span>
           </div>

@@ -19,6 +19,12 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 
 try:
+    from flask_login import LoginManager, UserMixin, login_user, logout_user
+    FLASK_LOGIN = True
+except ImportError:  # optional dependency; session auth still works
+    FLASK_LOGIN = False
+
+try:
     from PIL import Image
     PIL_AVAILABLE = True
 except ImportError:
@@ -55,15 +61,121 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
+if FLASK_LOGIN:
+    login_manager = LoginManager()
+    login_manager.init_app(app)
+    login_manager.login_view = "login"
+    login_manager.session_protection = "basic"
+
+    class ShopUser(UserMixin):
+        def __init__(self, row):
+            self.id = str(row["id"])
+            self.name = row["name"]
+            self.email = row["email"]
+
+    @login_manager.user_loader
+    def load_user(user_id):
+        try:
+            uid = int(user_id)
+        except (TypeError, ValueError):
+            return None
+        conn = get_db()
+        try:
+            row = conn.execute(
+                "SELECT id, name, email FROM users WHERE id = ?", (uid,)
+            ).fetchone()
+        except Exception:
+            row = None
+        conn.close()
+        return ShopUser(row) if row else None
+
 
 # ================================================================ database
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+IS_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+
+
+class PgConnection:
+    """Thin adapter so the rest of the app can keep using conn.execute()."""
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.lastrowid = None
+
+    def execute(self, sql, params=()):
+        from psycopg2.extras import RealDictCursor
+
+        sql = sql.replace("?", "%s")
+        if re.search(r"INSERT\s+OR\s+IGNORE", sql, re.I):
+            sql = re.sub(r"INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", sql, flags=re.I)
+            if "ON CONFLICT" not in sql.upper():
+                sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+        if " LIKE " in sql:
+            sql = sql.replace(" LIKE ", " ILIKE ")
+        cur = self.raw.cursor(cursor_factory=RealDictCursor)
+        cur.execute(sql, params)
+        return cur
+
+    def executescript(self, script):
+        script = script.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+        script = re.sub(
+            r"\b(created_at|updated_at|flash_ends_at|expires_at)\s+INTEGER",
+            r"\1 BIGINT",
+            script,
+        )
+        script = re.sub(r"\bREAL\b", "DOUBLE PRECISION", script)
+        cur = self.raw.cursor()
+        cur.execute(script)
+        return cur
+
+    def executemany(self, sql, seq):
+        from psycopg2.extras import RealDictCursor
+
+        cur = self.raw.cursor(cursor_factory=RealDictCursor)
+        cur.executemany(sql.replace("?", "%s"), seq)
+        return cur
+
+    def commit(self):
+        self.raw.commit()
+
+    def rollback(self):
+        self.raw.rollback()
+
+    def close(self):
+        self.raw.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type:
+            self.raw.rollback()
+        else:
+            self.raw.commit()
+
+
 def get_db():
+    if IS_POSTGRES:
+        import psycopg2
+
+        conn = psycopg2.connect(DATABASE_URL)
+        conn.autocommit = False
+        return PgConnection(conn)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+def insert_id(conn, sql, params=()):
+    """Return the id of a freshly inserted row on either backend."""
+    if IS_POSTGRES:
+        row = conn.execute(sql + " RETURNING id", params).fetchone()
+        return row["id"]
+    cur = conn.execute(sql, params)
+    return cur.lastrowid
 
 
 def now_ms():
@@ -266,6 +378,8 @@ def init_db():
 
 
 def migrate(conn):
+    if IS_POSTGRES:
+        return
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(products)")}
     additions = [
         ("slug", "TEXT"), ("brand", "TEXT"), ("category_id", "INTEGER"),
@@ -524,6 +638,32 @@ def merge_guest_cart(conn, user_id):
 
 
 # ================================================================ template filters / globals
+@app.template_global()
+def product_img(value):
+    """Resolve a product image to a static URL.
+
+    Accepts a row, a dict, or a bare filename. Seeded photos live in
+    static/images/, admin uploads in static/uploads/.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        img = value
+    else:
+        try:
+            img = value["image"]
+        except (KeyError, TypeError, IndexError):
+            img = ""
+    img = (img or "").strip()
+    if not img:
+        return ""
+    if img.startswith(("http://", "https://", "/")):
+        return img
+    if img.startswith("images/"):
+        return url_for("static", filename=img)
+    return url_for("static", filename="uploads/" + img)
+
+
 @app.template_filter("money")
 def money(value):
     try:
@@ -806,13 +946,16 @@ def register():
                 flash(e, "error")
             return render_template("auth_register.html", form=request.form), 400
 
-        cur = conn.execute(
+        user_id = insert_id(
+            conn,
             "INSERT INTO users (name, email, password, phone, created_at) VALUES (?, ?, ?, ?, ?)",
             (name, email, generate_password_hash(password), phone, now_ms()),
         )
         conn.commit()
-        session["user_id"] = cur.lastrowid
-        merge_guest_cart(conn, cur.lastrowid)
+        session["user_id"] = user_id
+        if FLASK_LOGIN:
+            login_user(ShopUser({"id": user_id, "name": name, "email": email}))
+        merge_guest_cart(conn, user_id)
         conn.close()
         flash("Welcome to Pangani, {}.".format(name.split()[0]), "success")
         return redirect(url_for("index"))
@@ -831,6 +974,8 @@ def login():
         row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
         if row and check_password_hash(row["password"], password):
             session["user_id"] = row["id"]
+            if FLASK_LOGIN:
+                login_user(ShopUser(row))
             merge_guest_cart(conn, row["id"])
             conn.close()
             flash("Welcome back.", "success")
@@ -845,6 +990,8 @@ def login():
 @app.route("/logout")
 def logout():
     session.pop("user_id", None)
+    if FLASK_LOGIN:
+        logout_user()
     flash("Signed out.", "success")
     return redirect(url_for("index"))
 
@@ -1028,14 +1175,14 @@ def checkout():
             return redirect(url_for("cart"))
 
         code = "PNG-" + "".join(random.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
-        cur = conn.execute(
+        order_id = insert_id(
+            conn,
             "INSERT INTO orders (code, user_id, email, full_name, phone, county, city, street, "
             "subtotal, shipping, discount, total, payment_method, status, note, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?)",
             (code, user["id"] if user else None, email, full_name, phone, county, city, street,
              totals["subtotal"], totals["shipping"], totals["discount"], totals["total"],
              payment, note, now_ms(), now_ms()))
-        order_id = cur.lastrowid
 
         for item in items:
             conn.execute(
@@ -1702,8 +1849,12 @@ def admin_coupons():
             value, minimum = 0, 0
         if code and value > 0:
             conn.execute(
-                "INSERT OR REPLACE INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
-                "VALUES (?, ?, ?, ?, 1, 0)", (code, kind, value, minimum))
+                "INSERT INTO coupons (code, kind, value, min_subtotal, active, expires_at) "
+                "VALUES (?, ?, ?, ?, 1, 0) "
+                "ON CONFLICT (code) DO UPDATE SET kind = excluded.kind, value = excluded.value, "
+                "min_subtotal = excluded.min_subtotal, active = excluded.active, "
+                "expires_at = excluded.expires_at",
+                (code, kind, value, minimum))
             conn.commit()
             flash("Coupon saved.", "success")
         else:
@@ -1810,7 +1961,49 @@ SEED_PRODUCTS = [
 
     ("Adjustable Dumbbell Set 20kg", "Generic", "sports-outdoors", 7499, 5999, 9, 4.3, 340, 520, 0),
     ("Yoga Mat 6mm Non-Slip", "Generic", "sports-outdoors", 1599, 1199, 40, 4.2, 610, 1400, 0),
+
+    # ---- local photography line-up -------------------------------------
+    ("Elf Bar BC5000 5000 Puffs", "Elf Bar", "vapes-liquids", 3200, 2800, 36, 4.7, 642, 2100, 1),
+    ("Vuse Go 5000 Disposable", "Vuse", "vapes-liquids", 2600, 2300, 42, 4.5, 388, 1500, 0),
+    ("RELX Essential Pod Kit", "RELX", "vapes-liquids", 4200, 3500, 18, 4.6, 254, 720, 1),
+    ("Lost Mary BM5000 Disposable", "Lost Mary", "vapes-liquids", 2900, 2600, 30, 4.6, 411, 1300, 0),
+    ("Nasty Juice 60ml", "Nasty Juice", "vapes-liquids", 2400, 2200, 48, 4.5, 336, 1100, 0),
+    ("Tecno Spark 20 256GB", "Tecno", "phones-tablets", 19999, 18999, 16, 4.3, 742, 1900, 1),
+    ("Redmi Note 13 128GB", "Xiaomi", "phones-tablets", 26999, 24999, 12, 4.5, 1108, 2600, 1),
+    ("JBL Go 3 Portable Speaker", "JBL", "electronics-audio", 6500, 5999, 22, 4.6, 588, 1450, 0),
+    ("Wireless Earbuds Pro", "Generic", "electronics-audio", 3499, 2999, 54, 4.2, 921, 3100, 0),
+    ("Men's Casual Sneakers", "Fashion", "fashion", 3999, 3499, 27, 4.1, 268, 640, 0),
+    ("Women's Leather Handbag", "Fashion", "fashion", 5500, 4999, 15, 4.4, 190, 420, 1),
+    ("Ramtons Blender 1.5L", "Ramtons", "appliances", 4999, 4299, 20, 4.3, 512, 980, 0),
+    ("Bruhm 32-inch Smart TV", "Bruhm", "electronics-audio", 21999, 18999, 8, 4.2, 344, 610, 1),
+    ("65W Multi-Port Fast Charger", "Generic", "electronics-audio", 1899, 1499, 64, 4.4, 1032, 2800, 0),
+    ("Smart Watch Fit 2", "Generic", "electronics-audio", 4999, 4499, 33, 4.1, 476, 1100, 0),
+    ("Signature Perfume 100ml", "Signature", "health-beauty", 7500, 6500, 21, 4.5, 302, 560, 0),
 ]
+
+# Products that use a real photo from static/images/ instead of generated art.
+SEED_IMAGES = {
+    "Elf Bar BC5000 5000 Puffs": "images/elfbar.jpg",
+    "Vuse Go 5000 Disposable": "images/vuse.jpg",
+    "RELX Essential Pod Kit": "images/relx.jpg",
+    "Lost Mary BM5000 Disposable": "images/lostmary.jpg",
+    "Nasty Juice 60ml": "images/nasty_juice.jpg",
+    "Tecno Spark 20 256GB": "images/tecno.jpg",
+    "Redmi Note 13 128GB": "images/redmi.jpg",
+    "JBL Go 3 Portable Speaker": "images/jbl.jpg",
+    "Wireless Earbuds Pro": "images/earbuds.jpg",
+    "Men's Casual Sneakers": "images/sneakers.jpg",
+    "Women's Leather Handbag": "images/handbag.jpg",
+    "Ramtons Blender 1.5L": "images/blender.jpg",
+    "Bruhm 32-inch Smart TV": "images/tv.jpg",
+    "65W Multi-Port Fast Charger": "images/charger.jpg",
+    "Smart Watch Fit 2": "images/watch.jpg",
+    "Signature Perfume 100ml": "images/perfume.jpg",
+    "Oraimo 20000mAh Power Bank": "images/oraimo.jpg",
+    "Sonar 2L Electric Kettle": "images/kettle.jpg",
+    "Ramtons Digital Microwave 20L": "images/microwave.jpg",
+    "Von 136L Double Door Fridge": "images/fridge.jpg",
+}
 
 
 def seed_demo():
@@ -1822,9 +2015,11 @@ def seed_demo():
         return
     for name, brand, cslug, price, sale, stock, rating, rcount, sold, featured in SEED_PRODUCTS:
         effective, discount = pricing_fields(price, sale)
-        fname = uuid.uuid4().hex + ".svg"
-        with open(os.path.join(UPLOAD_DIR, fname), "w") as fh:
-            fh.write(make_svg(name, name))
+        fname = SEED_IMAGES.get(name)
+        if not fname:
+            fname = uuid.uuid4().hex + ".svg"
+            with open(os.path.join(UPLOAD_DIR, fname), "w") as fh:
+                fh.write(make_svg(name, name))
         conn.execute(
             "INSERT INTO products (name, slug, brand, category_id, price, sale_price, "
             "compare_at_price, effective_price, discount_pct, description, specs, image, stock, "

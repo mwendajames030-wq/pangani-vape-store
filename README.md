@@ -1,4 +1,4 @@
-# Pangani Market
+# Pangani &amp; Kilimani Vape Stores
 
 A full marketplace storefront built with Flask + SQLite + vanilla HTML/CSS.
 Black-and-gold skin, Jumia-style information architecture: catalog, search and
@@ -83,6 +83,34 @@ Reset everything:
 rm store.db store.db-wal store.db-shm
 python app.py --seed
 ```
+
+## Database
+
+The app runs on SQLite by default and switches to PostgreSQL when
+`DATABASE_URL` is set:
+
+```bash
+# local
+python app.py --seed
+
+# postgres (Render, Neon, Supabase, a VPS)
+export DATABASE_URL="postgresql://user:pass@host:5432/pangani"
+PANGA_SEED=1 python app.py
+```
+
+The SQL layer adapts both dialects (parameter style, upserts, timestamps),
+so the same code runs on either backend.
+
+## Images
+
+Product photography lives in `static/images/` (20 JPEGs, downloaded once):
+
+```bash
+python download_images.py
+```
+
+Seeded products reference those files; anything else falls back to generated
+gold/black SVG art in `static/uploads/`.
 
 ## Accounts
 

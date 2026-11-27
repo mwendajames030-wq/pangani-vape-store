@@ -121,7 +121,8 @@ Put nginx (or Caddy) in front for TLS.
 | `PANGA_SECRET` | Flask session signing key — set this in production |
 | `PANGA_ADMIN_PASSWORD` | Sets/resets the admin password on boot |
 | `PANGA_ADMIN_USER` | Admin username (default `admin`) |
-| `PANGA_DB` | SQLite file path |
+| `PANGA_DB` | SQLite file path (ignored when `DATABASE_URL` is set) |
+| `DATABASE_URL` | PostgreSQL connection string |
 | `PANGA_UPLOADS` | Upload directory path |
 | `PANGA_SEED` | `1` seeds the demo catalog on first boot |
 

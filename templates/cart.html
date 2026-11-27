@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import price %}
-{% block title %}Cart — Pangani Market{% endblock %}
+{% block title %}Cart — Pangani &amp; Kilimani Vape Stores{% endblock %}
 
 {% block content %}
 
@@ -34,7 +34,7 @@
       <div class="cart-prod">
         <a class="cart-thumb" href="{{ url_for('product_detail', product_id=item.id) }}">
           {% if item.image %}
-            <img src="{{ url_for('static', filename='uploads/' ~ item.image) }}" alt="">
+            <img src="{{ product_img(item.image) }}" alt="">
           {% else %}
             <span class="ph">{{ item.name[0]|upper }}</span>
           {% endif %}

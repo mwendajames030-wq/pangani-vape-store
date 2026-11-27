@@ -29,7 +29,7 @@
 <article class="pcard" data-product-id="{{ p.id }}">
   <a class="pcard-media" href="{{ url_for('product_detail', product_id=p.id) }}">
     {% if p.image %}
-      <img src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="{{ p.name }}" loading="lazy">
+      <img src="{{ product_img(p.image) }}" alt="{{ p.name }}" loading="lazy">
     {% else %}
       <div class="ph">{{ p.name[0]|upper }}</div>
     {% endif %}

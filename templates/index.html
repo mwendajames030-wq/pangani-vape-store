@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import product_card, stars, price %}
-{% block title %}Pangani Market — Shop Everything in Kenya{% endblock %}
+{% block title %}Pangani &amp; Kilimani Vape Stores — Shop Everything in Kenya{% endblock %}
 
 {% block content %}
 
@@ -8,10 +8,10 @@
   <div class="hero-carousel" id="hero">
     <div class="hero-slide is-active" style="--h1:#171207;--h2:#050505">
       <div class="hero-copy">
-        <span class="hero-kicker">Pangani Market</span>
-        <h1>Everything you need.<br><span class="gold-text">Delivered.</span></h1>
-        <p>Phones, appliances, fashion, groceries and more — genuine stock, priced honestly.</p>
-        <a class="btn btn-gold" href="{{ url_for('search') }}">Start shopping</a>
+        <span class="hero-kicker">Pangani &amp; Kilimani Vape Stores</span>
+        <h1>Fast delivery within Nairobi.<br><span class="gold-text">100% authentic devices.</span></h1>
+        <p>Elf Bar, Vuse, RELX and Lost Mary — plus phones, audio and home essentials. Genuine stock, honest prices, delivered the same day across Nairobi.</p>
+        <a class="btn btn-gold" href="{{ url_for('search') }}">Shop the catalogue</a>
       </div>
       <div class="hero-art">
         <span class="art-ring"></span><span class="art-ring art-ring-2"></span>
@@ -175,10 +175,10 @@
 {% endif %}
 
 <section class="trust-row">
-  <div class="trust-item"><svg><use href="#i-truck"/></svg><div><strong>Fast Delivery</strong><span>Nairobi same-day</span></div></div>
-  <div class="trust-item"><svg><use href="#i-shield"/></svg><div><strong>Genuine Stock</strong><span>Checked before dispatch</span></div></div>
-  <div class="trust-item"><svg><use href="#i-cart"/></svg><div><strong>Pay on Delivery</strong><span>Cash or M-Pesa</span></div></div>
-  <div class="trust-item"><svg><use href="#i-heart"/></svg><div><strong>7-Day Returns</strong><span>No-hassle policy</span></div></div>
+  <div class="trust-item"><svg><use href="#i-truck"/></svg><div><strong>Fast Delivery</strong><span>Within Nairobi, same day</span></div></div>
+  <div class="trust-item"><svg><use href="#i-shield"/></svg><div><strong>100% Authentic</strong><span>Genuine devices only</span></div></div>
+  <div class="trust-item"><svg><use href="#i-cart"/></svg><div><strong>Secure Checkout</strong><span>Encrypted, CSRF-protected</span></div></div>
+  <div class="trust-item"><svg><use href="#i-heart"/></svg><div><strong>Pay on Delivery</strong><span>Cash or M-Pesa</span></div></div>
 </section>
 
 {% endblock %}

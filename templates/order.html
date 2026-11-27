@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Order {{ order['code'] }} — Pangani Market{% endblock %}
+{% block title %}Order {{ order['code'] }} — Pangani &amp; Kilimani Vape Stores{% endblock %}
 
 {% block content %}
 
@@ -7,8 +7,13 @@
 <div class="confirm-banner">
   <div class="confirm-check">✓</div>
   <div>
-    <h1 class="page-title">Order placed</h1>
-    <p class="dim">Thank you. A confirmation was sent to {{ order['email'] }}.</p>
+    <h1 class="page-title">Order Placed Successfully</h1>
+    <p class="dim">We will contact you on WhatsApp for delivery.</p>
+    <p class="dim small">Order <strong>{{ order['code'] }}</strong> · {{ order['total']|money }}</p>
+    <p class="small">
+      <a class="gold-link" href="https://wa.me/254791563876?text=Hi%2C%20my%20order%20is%20{{ order['code'] }}"
+         target="_blank" rel="noopener">Chat with us on WhatsApp</a>
+    </p>
   </div>
 </div>
 {% endif %}
@@ -64,7 +69,7 @@
         <div class="mini-item">
           <div class="mini-thumb">
             {% if item['image'] %}
-              <img src="{{ url_for('static', filename='uploads/' ~ item['image']) }}" alt="">
+              <img src="{{ product_img(item['image']) }}" alt="">
             {% else %}<span>{{ item['name'][0]|upper }}</span>{% endif %}
             <span class="mini-qty">{{ item['qty'] }}</span>
           </div>

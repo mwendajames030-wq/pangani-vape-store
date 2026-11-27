@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import product_card, stars, price %}
-{% block title %}{{ p.name }} — Pangani Market{% endblock %}
+{% block title %}{{ p.name }} — Pangani &amp; Kilimani Vape Stores{% endblock %}
 
 {% block content %}
 
@@ -18,7 +18,7 @@
   <div class="pdp-media">
     <div class="pdp-stage">
       {% if p.image %}
-        <img id="pdp-image" src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="{{ p.name }}">
+        <img id="pdp-image" src="{{ product_img(p.image) }}" alt="{{ p.name }}">
       {% else %}
         <div class="ph ph-lg">{{ p.name[0]|upper }}</div>
       {% endif %}
@@ -29,7 +29,7 @@
       {% for i in range(3) %}
       <button class="pdp-thumb {{ 'is-active' if i == 0 }}" aria-label="View {{ i + 1 }}">
         {% if p.image %}
-          <img src="{{ url_for('static', filename='uploads/' ~ p.image) }}" alt="">
+          <img src="{{ product_img(p.image) }}" alt="">
         {% else %}
           <span>{{ p.name[0]|upper }}</span>
         {% endif %}

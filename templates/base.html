@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#050505">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050505'/%3E%3Cpath d='M12 15h6l4 25h24l4-17H20' fill='none' stroke='%23d4af37' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26' cy='48' r='3.4' fill='%23d4af37'/%3E%3Ccircle cx='44' cy='48' r='3.4' fill='%23d4af37'/%3E%3C/svg%3E">
   <title>{% block title %}Pangani — Kenya's Online Marketplace{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -47,7 +48,7 @@
 
     <a class="wordmark" href="{{ url_for('index') }}">
       <span class="mark">P</span>
-      <span class="wordmark-text">Pangani<em>Market</em></span>
+      <span class="wordmark-text">Pangani &amp; Kilimani<em>Vape Stores</em></span>
     </a>
 
     <form class="searchbar" action="{{ url_for('search') }}" method="get" role="search">
@@ -130,7 +131,7 @@
     <div class="footer-brandcol">
       <a class="wordmark" href="{{ url_for('index') }}">
         <span class="mark">P</span>
-        <span class="wordmark-text">Pangani<em>Market</em></span>
+        <span class="wordmark-text">Pangani &amp; Kilimani<em>Vape Stores</em></span>
       </a>
       <p class="footer-blurb">
         Kenya's curated marketplace. Genuine stock, honest prices, delivery you can track.
@@ -182,7 +183,7 @@
   </div>
 
   <div class="wrap footer-bottom">
-    <p>&copy; {{ year }} Pangani Market. All rights reserved.</p>
+    <p>&copy; {{ year }} Pangani &amp; Kilimani Vape Stores. All rights reserved.</p>
     <p>Prices in Kenyan Shillings. Strictly 18+ for age-restricted items.</p>
   </div>
 </footer>
