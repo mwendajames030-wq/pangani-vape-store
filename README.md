@@ -121,6 +121,19 @@ gold/black SVG art in `static/uploads/`.
 
 Admin login also requires the arithmetic CAPTCHA shown on the form.
 
+## Account verification
+
+New sign-ups get a 6-digit code and land on `/verify` until they enter it.
+
+- **Phone numbers are normalised** to `2547XXXXXXXX` and are unique — one account per number.
+- **Codes** expire after 10 minutes, allow 5 attempts, and can be resent once a minute.
+- **Sending** uses Resend or SMTP for email, Africa's Talking for SMS.
+- **No provider configured** → dev mode: the code prints to the server log and shows on `/verify`.
+- **Checkout** is blocked until verified when `PANGA_REQUIRE_VERIFICATION=1`. This defaults to `1` only when a provider is configured, so a fresh clone still works.
+- **Admin** can verify a customer manually from `/admin/customers`.
+
+Existing accounts are grandfathered as verified on migration.
+
 ## What's inside
 
 **Storefront**

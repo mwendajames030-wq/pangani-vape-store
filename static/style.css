@@ -1613,3 +1613,61 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
   .stat-grid-admin { grid-template-columns: 1fr; }
   .step { font-size: 11px; padding-right: 10px; }
 }
+
+/* ---- account verification -------------------------------------------- */
+.verify-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 14px 0 0;
+  padding: 12px 16px;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  border-radius: 10px;
+  background: rgba(212, 175, 55, 0.07);
+  font-size: 13px;
+  color: #e8d9a8;
+}
+
+.form-error {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid rgba(217, 83, 79, 0.45);
+  border-radius: 8px;
+  background: rgba(217, 83, 79, 0.08);
+  color: #f0b6b4;
+  font-size: 13px;
+}
+
+.linklike {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--gold);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.verified-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid rgba(76, 175, 80, 0.45);
+  color: #9fd8a2;
+}
+
+.pending-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  color: #e2cd8a;
+}

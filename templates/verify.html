@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Verify Your Account — Pangani &amp; Kilimani Vape Stores{% endblock %}
+
+{% block content %}
+
+<div class="auth-layout">
+  <div class="auth-aside">
+    <h2>One code. That's it.</h2>
+    <p>We verify every account so one person cannot run several profiles and abuse delivery or coupons.</p>
+    <ul class="auth-list">
+      <li>Codes expire after 10 minutes</li>
+      <li>Five attempts per code</li>
+      <li>One account per phone number</li>
+    </ul>
+  </div>
+
+  <form class="auth-card panel" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <h1 class="auth-title">Verify Your Account</h1>
+    <p class="dim small">
+      {% if channel == 'sms' %}
+        Code sent by SMS to <strong>{{ masked }}</strong>.
+      {% elif channel == 'email' %}
+        Code sent to <strong>{{ masked }}</strong>.
+      {% else %}
+        Development mode — no SMS or email provider configured.
+      {% endif %}
+    </p>
+
+    {% if error %}
+    <p class="form-error">{{ error }}</p>
+    {% endif %}
+
+    {% if dev_code %}
+    <p class="dim small">Your code: <strong class="gold-text">{{ dev_code }}</strong></p>
+    {% endif %}
+
+    <label class="field">
+      <span class="field-label">6-digit code</span>
+      <input class="input" type="text" name="code" inputmode="numeric" pattern="[0-9]{6}"
+             maxlength="6" required autofocus autocomplete="one-time-code">
+    </label>
+
+    <button class="btn btn-gold btn-block btn-lg" type="submit">Verify</button>
+
+    <p class="auth-foot">
+      <button class="linklike" type="submit" formaction="{{ url_for('verify_resend') }}"
+              formnovalidate>Send a new code</button>
+      <span>·</span>
+      <a href="{{ url_for('account') }}">Skip for now</a>
+    </p>
+  </form>
+</div>
+
+{% endblock %}

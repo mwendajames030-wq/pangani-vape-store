@@ -125,6 +125,16 @@ Put nginx (or Caddy) in front for TLS.
 | `DATABASE_URL` | PostgreSQL connection string |
 | `PANGA_UPLOADS` | Upload directory path |
 | `PANGA_SEED` | `1` seeds the demo catalog on first boot |
+| `RESEND_API_KEY` | Resend API key — sends verification codes by email (free 100/day) |
+| `PANGA_SMTP_HOST` | SMTP host alternative to Resend (e.g. `smtp-relay.brevo.com`) |
+| `PANGA_SMTP_PORT` | SMTP port (default `587`) |
+| `PANGA_SMTP_USER` | SMTP username / login |
+| `PANGA_SMTP_PASS` | SMTP password or app password |
+| `PANGA_MAIL_FROM` | From address on verification emails |
+| `AT_USERNAME` | Africa's Talking username — sends verification codes by SMS |
+| `AT_API_KEY` | Africa's Talking API key |
+| `AT_SENDER` | Optional SMS sender ID / shortcode |
+| `PANGA_REQUIRE_VERIFICATION` | `1` blocks checkout until the account is verified. Defaults to `1` when an email/SMS provider is configured, `0` otherwise |
 
 ## Backups
 

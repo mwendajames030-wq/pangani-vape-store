@@ -8,6 +8,8 @@ import uuid
 import random
 import sqlite3
 import secrets
+import urllib.parse
+import urllib.request
 
 from functools import wraps
 
@@ -43,6 +45,26 @@ ADMIN_PASSWORD = (
     or "PanganiAdmin2026!"
 )
 ADMIN_PASSWORD_SET = bool(os.environ.get("PANGA_ADMIN_PASSWORD") or os.environ.get("ADMIN_PASSWORD"))
+
+# ---- account verification (email / SMS) --------------------------------
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
+SMTP_HOST = os.environ.get("PANGA_SMTP_HOST", "").strip()
+SMTP_PORT = int(os.environ.get("PANGA_SMTP_PORT", "587") or 587)
+SMTP_USER = os.environ.get("PANGA_SMTP_USER", "").strip()
+SMTP_PASS = os.environ.get("PANGA_SMTP_PASS", "")
+MAIL_FROM = os.environ.get("PANGA_MAIL_FROM", SMTP_USER or "no-reply@pangani.store")
+AT_USERNAME = os.environ.get("AT_USERNAME", "").strip()
+AT_API_KEY = os.environ.get("AT_API_KEY", "").strip()
+AT_SENDER = os.environ.get("AT_SENDER", "").strip()
+
+EMAIL_READY = bool(RESEND_API_KEY or (SMTP_HOST and SMTP_USER))
+SMS_READY = bool(AT_USERNAME and AT_API_KEY)
+VERIFY_CHANNEL = "sms" if SMS_READY else "email" if EMAIL_READY else "dev"
+REQUIRE_VERIFICATION = os.environ.get(
+    "PANGA_REQUIRE_VERIFICATION", "1" if VERIFY_CHANNEL != "dev" else "0"
+) == "1"
+CODE_TTL_MS = 10 * 60 * 1000
+MAX_CODE_ATTEMPTS = 5
 
 SHIPPING_FEE = 200
 FREE_SHIPPING_OVER = 5000
@@ -125,7 +147,7 @@ class PgConnection:
     def executescript(self, script):
         script = script.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
         script = re.sub(
-            r"\b(created_at|updated_at|flash_ends_at|expires_at)\s+INTEGER",
+            r"\b(created_at|updated_at|flash_ends_at|expires_at|verify_expires)\s+INTEGER",
             r"\1 BIGINT",
             script,
         )
@@ -188,6 +210,95 @@ def now_ms():
     return int(time.time() * 1000)
 
 
+def normalise_phone(raw):
+    """Return a Kenyan number as 2547XXXXXXXX, or "" when unusable."""
+    digits = re.sub(r"\D", "", raw or "")
+    if digits.startswith("254") and len(digits) == 12:
+        return digits
+    if digits.startswith("0") and len(digits) == 10:
+        return "254" + digits[1:]
+    if digits.startswith(("7", "1")) and len(digits) == 9:
+        return "254" + digits
+    return ""
+
+
+def send_verification_code(channel, destination, code, name=""):
+    """Send a 6-digit code. Returns (ok, error_message)."""
+    if channel == "sms":
+        if not SMS_READY:
+            print("[verify] SMS not configured. Code for {}: {}".format(destination, code))
+            return True, ""
+        body = "Pangani & Kilimani: your code is {}. Valid 10 minutes.".format(code)
+        data = urllib.parse.urlencode({
+            "username": AT_USERNAME, "to": "+" + destination,
+            "message": body, **({"from": AT_SENDER} if AT_SENDER else {}),
+        }).encode()
+        req = urllib.request.Request(
+            "https://api.africastalking.com/version1/messaging", data=data,
+            headers={"apiKey": AT_API_KEY, "Accept": "application/json",
+                     "Content-Type": "application/x-www-form-urlencoded"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return 200 <= resp.status < 300, ""
+        except Exception as exc:
+            return False, str(exc)
+
+    if channel == "email":
+        subject = "Your Pangani verification code"
+        text = "Hi {},\n\nYour verification code is {}. It expires in 10 minutes.\n\nPangani & Kilimani Vape Stores".format(
+            name or "there", code)
+        if RESEND_API_KEY:
+            payload = json.dumps({
+                "from": MAIL_FROM, "to": [destination],
+                "subject": subject, "text": text,
+            }).encode()
+            req = urllib.request.Request(
+                "https://api.resend.com/emails", data=payload,
+                headers={"Authorization": "Bearer " + RESEND_API_KEY,
+                         "Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    return 200 <= resp.status < 300, ""
+            except Exception as exc:
+                return False, str(exc)
+        if SMTP_HOST and SMTP_USER:
+            import smtplib
+            from email.mime.text import MIMEText
+
+            msg = MIMEText(text)
+            msg["Subject"] = subject
+            msg["From"] = MAIL_FROM
+            msg["To"] = destination
+            try:
+                with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
+                    smtp.starttls()
+                    smtp.login(SMTP_USER, SMTP_PASS)
+                    smtp.sendmail(MAIL_FROM, [destination], msg.as_string())
+                return True, ""
+            except Exception as exc:
+                return False, str(exc)
+
+    print("[verify] DEV mode. Code for {}: {}".format(destination, code))
+    return True, ""
+
+
+def issue_verification(conn, user_id, name, email, phone, channel=None):
+    """Create and send a fresh code. Returns (ok, error, channel)."""
+    channel = channel or VERIFY_CHANNEL
+    code = "{:06d}".format(secrets.randbelow(1000000))
+    conn.execute(
+        "UPDATE users SET verify_code = ?, verify_channel = ?, verify_expires = ?, "
+        "verify_attempts = 0 WHERE id = ?",
+        (code, channel, now_ms() + CODE_TTL_MS, user_id),
+    )
+    conn.commit()
+    destination = phone if channel == "sms" else email
+    ok, err = send_verification_code(channel, destination, code, name)
+    return ok, err, channel
+
+
 def slugify(text):
     text = re.sub(r"[^a-zA-Z0-9]+", "-", (text or "").lower()).strip("-")
     return text or uuid.uuid4().hex[:8]
@@ -239,12 +350,19 @@ CREATE TABLE IF NOT EXISTS admins (
 );
 
 CREATE TABLE IF NOT EXISTS users (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    name       TEXT NOT NULL,
-    email      TEXT UNIQUE NOT NULL,
-    password   TEXT NOT NULL,
-    phone      TEXT,
-    created_at INTEGER NOT NULL DEFAULT 0
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    name           TEXT NOT NULL,
+    email          TEXT UNIQUE NOT NULL,
+    password       TEXT NOT NULL,
+    phone          TEXT,
+    phone_norm     TEXT,
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    phone_verified INTEGER NOT NULL DEFAULT 0,
+    verify_code    TEXT,
+    verify_channel TEXT,
+    verify_expires INTEGER,
+    verify_attempts INTEGER NOT NULL DEFAULT 0,
+    created_at     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS addresses (
@@ -373,6 +491,44 @@ def ensure_admin_columns(conn):
         conn.execute("ALTER TABLE admins ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 1")
 
 
+def ensure_user_columns(conn):
+    """Add verification columns to older users tables."""
+    wanted = [
+        ("phone_norm", "TEXT"),
+        ("email_verified", "INTEGER NOT NULL DEFAULT 0"),
+        ("phone_verified", "INTEGER NOT NULL DEFAULT 0"),
+        ("verify_code", "TEXT"),
+        ("verify_channel", "TEXT"),
+        ("verify_expires", "INTEGER"),
+        ("verify_attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ]
+    if IS_POSTGRES:
+        added = False
+        for name, ddl in wanted:
+            row = conn.execute(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_name = 'users' AND column_name = ?", (name,)
+            ).fetchone()
+            if not row:
+                conn.execute("ALTER TABLE users ADD COLUMN {} {}".format(name, ddl))
+                added = True
+        if added:
+            conn.execute("UPDATE users SET email_verified = 1, phone_verified = 1")
+        # Milliseconds do not fit in 32-bit INTEGER.
+        conn.execute("ALTER TABLE users ALTER COLUMN verify_expires TYPE BIGINT")
+        return
+
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+    added = False
+    for name, ddl in wanted:
+        if name not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN {} {}".format(name, ddl))
+            added = True
+    if added:
+        # Existing customers keep ordering; only new sign-ups must verify.
+        conn.execute("UPDATE users SET email_verified = 1, phone_verified = 1")
+
+
 def init_db():
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     conn = get_db()
@@ -385,6 +541,7 @@ def init_db():
     conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('catalog_version', '1')")
 
     ensure_admin_columns(conn)
+    ensure_user_columns(conn)
     admin = conn.execute("SELECT * FROM admins WHERE username = ?", (ADMIN_USERNAME,)).fetchone()
     if admin is None:
         admin = conn.execute("SELECT * FROM admins WHERE email = ?", (ADMIN_EMAIL,)).fetchone()
@@ -981,11 +1138,15 @@ def register():
         password = request.form.get("password", "")
         confirm = request.form.get("confirm", "")
 
+        phone_norm = normalise_phone(phone)
+
         errors = []
         if len(name) < 2:
             errors.append("Enter your full name.")
         if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
             errors.append("Enter a valid email address.")
+        if not phone_norm:
+            errors.append("Enter a valid Kenyan phone number.")
         if len(password) < 6:
             errors.append("Password must be at least 6 characters.")
         if password != confirm:
@@ -994,6 +1155,8 @@ def register():
         conn = get_db()
         if not errors and conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
             errors.append("That email is already registered.")
+        if not errors and conn.execute("SELECT 1 FROM users WHERE phone_norm = ?", (phone_norm,)).fetchone():
+            errors.append("That phone number already has an account.")
 
         if errors:
             conn.close()
@@ -1003,17 +1166,23 @@ def register():
 
         user_id = insert_id(
             conn,
-            "INSERT INTO users (name, email, password, phone, created_at) VALUES (?, ?, ?, ?, ?)",
-            (name, email, generate_password_hash(password), phone, now_ms()),
+            "INSERT INTO users (name, email, password, phone, phone_norm, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (name, email, generate_password_hash(password), phone, phone_norm, now_ms()),
         )
         conn.commit()
         session["user_id"] = user_id
         if FLASK_LOGIN:
             login_user(ShopUser({"id": user_id, "name": name, "email": email}))
         merge_guest_cart(conn, user_id)
+        ok, err, channel = issue_verification(conn, user_id, name, email, phone_norm)
         conn.close()
-        flash("Welcome to Pangani, {}.".format(name.split()[0]), "success")
-        return redirect(url_for("index"))
+        if not ok:
+            flash("Account created, but we could not send the code: {}".format(err), "error")
+        else:
+            flash("We sent a 6-digit code to your {}.".format(
+                "phone" if channel == "sms" else "email"), "success")
+        return redirect(url_for("verify_account"))
     return render_template("auth_register.html", form={})
 
 
@@ -1049,6 +1218,99 @@ def logout():
         logout_user()
     flash("Signed out.", "success")
     return redirect(url_for("index"))
+
+
+# ================================================================ verification
+def mask_email(value):
+    local, _, domain = (value or "").partition("@")
+    if not domain:
+        return value or ""
+    return "{}***@{}".format(local[:2], domain)
+
+
+def mask_phone(value):
+    value = value or ""
+    return "+{}***{}".format(value[:5], value[-2:]) if len(value) > 7 else value
+
+
+@app.route("/verify", methods=["GET", "POST"])
+def verify_account():
+    user = current_user()
+    if not user:
+        flash("Sign in to verify your account.", "error")
+        return redirect(url_for("login", next="/verify"))
+
+    conn = get_db()
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+    error = None
+
+    if request.method == "POST":
+        if not check_csrf():
+            error = "Session expired. Try again."
+        elif row["email_verified"] and row["phone_verified"]:
+            conn.close()
+            return redirect(url_for("account"))
+        else:
+            code = request.form.get("code", "").strip()
+            if not row["verify_code"]:
+                error = "No active code. Tap resend."
+            elif int(row["verify_expires"] or 0) < now_ms():
+                error = "That code has expired. Tap resend."
+            elif int(row["verify_attempts"] or 0) >= MAX_CODE_ATTEMPTS:
+                error = "Too many wrong attempts. Tap resend."
+            elif not hmac.compare_digest(code, row["verify_code"]):
+                conn.execute(
+                    "UPDATE users SET verify_attempts = verify_attempts + 1 WHERE id = ?",
+                    (row["id"],))
+                conn.commit()
+                error = "That code is not correct."
+            else:
+                conn.execute(
+                    "UPDATE users SET email_verified = 1, phone_verified = 1, "
+                    "verify_code = NULL, verify_expires = NULL, verify_attempts = 0 WHERE id = ?",
+                    (row["id"],))
+                conn.commit()
+                conn.close()
+                flash("Account verified. You can shop now.", "success")
+                nxt = session.pop("verify_next", None) or url_for("account")
+                return redirect(safe_next(nxt, url_for("account")))
+
+    channel = row["verify_channel"] or VERIFY_CHANNEL
+    destination = row["phone_norm"] if channel == "sms" else row["email"]
+    masked = mask_phone(destination) if channel == "sms" else mask_email(destination)
+    dev_code = row["verify_code"] if channel == "dev" else None
+    conn.close()
+    return render_template(
+        "verify.html", user=row, error=error, channel=channel,
+        masked=masked, dev_code=dev_code,
+    )
+
+
+@app.route("/verify/resend", methods=["POST"])
+def verify_resend():
+    user = current_user()
+    if not user:
+        return redirect(url_for("login", next="/verify"))
+    if not check_csrf():
+        flash("Session expired. Try again.", "error")
+        return redirect(url_for("verify_account"))
+    last = session.get("verify_sent_at", 0)
+    if now_ms() - last < 60000:
+        flash("Wait a minute before requesting another code.", "error")
+        return redirect(url_for("verify_account"))
+
+    conn = get_db()
+    ok, err, channel = issue_verification(
+        conn, user["id"], user["name"], user["email"],
+        user["phone_norm"] or normalise_phone(user["phone"]),
+    )
+    conn.close()
+    session["verify_sent_at"] = now_ms()
+    if ok:
+        flash("New code sent to your {}.".format("phone" if channel == "sms" else "email"), "success")
+    else:
+        flash("Could not send the code: {}".format(err), "error")
+    return redirect(url_for("verify_account"))
 
 
 # ================================================================ cart
@@ -1172,6 +1434,15 @@ def checkout():
         return redirect(url_for("cart"))
     totals = cart_totals(items)
     user = current_user()
+    if REQUIRE_VERIFICATION and not user:
+        conn.close()
+        flash("Sign in and verify your account to place an order.", "error")
+        return redirect(url_for("login", next="/checkout"))
+    if REQUIRE_VERIFICATION and user and not user["phone_verified"]:
+        conn.close()
+        session["verify_next"] = "/checkout"
+        flash("Verify your account to place an order.", "error")
+        return redirect(url_for("verify_account"))
     addresses = []
     if user:
         addresses = conn.execute(
@@ -1859,6 +2130,22 @@ def admin_customers():
         "FROM users u ORDER BY u.id DESC").fetchall()
     conn.close()
     return render_template("admin/customers.html", users=users, active="customers")
+
+
+@app.route("/admin/customers/<int:user_id>/verify", methods=["POST"])
+@admin_required
+def admin_verify_customer(user_id):
+    if not check_csrf():
+        flash("Session expired. Try again.", "error")
+        return redirect(url_for("admin_customers"))
+    conn = get_db()
+    conn.execute(
+        "UPDATE users SET email_verified = 1, phone_verified = 1, verify_code = NULL, "
+        "verify_expires = NULL, verify_attempts = 0 WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+    flash("Customer verified.", "success")
+    return redirect(url_for("admin_customers"))
 
 
 @app.route("/admin/reviews")

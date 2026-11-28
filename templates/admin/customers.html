@@ -8,7 +8,7 @@
   <div class="table-wrap">
     <table class="table">
       <thead>
-        <tr><th>Name</th><th>Email</th><th>Phone</th><th>Orders</th><th>Spent</th><th>Joined</th></tr>
+        <tr><th>Name</th><th>Email</th><th>Phone</th><th>Status</th><th>Orders</th><th>Spent</th><th>Joined</th><th></th></tr>
       </thead>
       <tbody>
         {% for u in users %}
@@ -16,12 +16,27 @@
           <td class="cell-strong">{{ u['name'] }}</td>
           <td>{{ u['email'] }}</td>
           <td>{{ u['phone'] or '—' }}</td>
+          <td>
+            {% if u['phone_verified'] and u['email_verified'] %}
+              <span class="verified-pill">Verified</span>
+            {% else %}
+              <span class="pending-pill">Pending</span>
+            {% endif %}
+          </td>
           <td>{{ u['order_count'] }}</td>
           <td>{{ u['spent']|money }}</td>
           <td class="dim">{{ u['created_at']|dshort }}</td>
+          <td>
+            {% if not (u['phone_verified'] and u['email_verified']) %}
+            <form method="post" action="{{ url_for('admin_verify_customer', user_id=u['id']) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-sm" type="submit">Verify</button>
+            </form>
+            {% endif %}
+          </td>
         </tr>
         {% else %}
-        <tr><td colspan="6" class="dim">No customers yet.</td></tr>
+        <tr><td colspan="8" class="dim">No customers yet.</td></tr>
         {% endfor %}
       </tbody>
     </table>
