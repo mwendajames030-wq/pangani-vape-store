@@ -34,6 +34,26 @@ except ImportError:
 
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_env_file(path):
+    """Load KEY=VALUE lines from a local .env without overriding real env vars."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and key not in os.environ:
+                    os.environ[key] = value
+    except FileNotFoundError:
+        pass
+
+
+_load_env_file(os.path.join(APP_DIR, ".env"))
 DB_PATH = os.environ.get("PANGA_DB", os.path.join(APP_DIR, "store.db"))
 UPLOAD_DIR = os.environ.get("PANGA_UPLOADS", os.path.join(APP_DIR, "static", "uploads"))
 
