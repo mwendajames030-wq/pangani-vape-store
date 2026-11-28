@@ -5,7 +5,67 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#050505">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050505'/%3E%3Cpath d='M12 15h6l4 25h24l4-17H20' fill='none' stroke='%23d4af37' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26' cy='48' r='3.4' fill='%23d4af37'/%3E%3Ccircle cx='44' cy='48' r='3.4' fill='%23d4af37'/%3E%3C/svg%3E">
-  <title>{% block title %}Pangani — Kenya's Online Marketplace{% endblock %}</title>
+  <title>{% block title %}Pangani &amp; Kilimani Vape Stores — Vapes, iPads &amp; Consoles in Nairobi{% endblock %}</title>
+  <meta name="description" content="{% block description %}Pangani &amp; Kilimani Vape Stores — 100% authentic disposable vapes, pod kits, e-liquids and nicotine pouches delivered across Nairobi in 10–60 minutes. iPads, consoles and accessories too. Pay on delivery.{% endblock %}">
+  <meta name="keywords" content="vape Nairobi, vape shop Kilimani, vape shop Pangani, disposable vapes Kenya, Elf Bar Kenya, Lost Mary Nairobi, nicotine pouches Kenya, buy vape online Nairobi, iPad Nairobi, PS5 Kenya">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="{{ canonical }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Pangani &amp; Kilimani Vape Stores">
+  <meta property="og:title" content="{% block og_title %}Pangani &amp; Kilimani Vape Stores — Nairobi{% endblock %}">
+  <meta property="og:description" content="{% block og_description %}Authentic vapes, pods, liquids and pouches. Same-day Nairobi delivery, pay on delivery.{% endblock %}">
+  <meta property="og:url" content="{{ canonical }}">
+  <meta property="og:image" content="{{ site_root }}/static/images/elfbar.jpg">
+  <meta property="og:locale" content="en_KE">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Pangani &amp; Kilimani Vape Stores — Nairobi">
+  <meta name="twitter:description" content="Authentic vapes, pods, liquids and pouches. Same-day Nairobi delivery.">
+  <meta name="twitter:image" content="{{ site_root }}/static/images/elfbar.jpg">
+  <meta name="geo.region" content="KE-30">
+  <meta name="geo.placename" content="Nairobi">
+  {% if google_verification %}<meta name="google-site-verification" content="{{ google_verification }}">{% endif %}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Store",
+    "name": "Pangani & Kilimani Vape Stores",
+    "alternateName": "Pangani Vape Store",
+    "description": "Authentic disposable vapes, pod systems, e-liquids and nicotine pouches with same-day delivery across Nairobi, Kenya.",
+    "url": "{{ site_root }}/",
+    "image": "{{ site_root }}/static/images/elfbar.jpg",
+    "telephone": "+254791563876",
+    "priceRange": "KSh 399 - KSh 95000",
+    "currenciesAccepted": "KES",
+    "paymentAccepted": "M-Pesa, Card, Cash on Delivery",
+    "address": {
+      "@type": "PostalAddress",
+      "streetAddress": "Pangani & Kilimani",
+      "addressLocality": "Nairobi",
+      "addressRegion": "Nairobi County",
+      "addressCountry": "KE"
+    },
+    "geo": { "@type": "GeoCoordinates", "latitude": -1.2921, "longitude": 36.8219 },
+    "openingHoursSpecification": [{
+      "@type": "OpeningHoursSpecification",
+      "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],
+      "opens": "08:00", "closes": "23:00"
+    }],
+    "sameAs": ["https://wa.me/254791563876"]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "name": "Pangani & Kilimani Vape Stores",
+    "url": "{{ site_root }}/",
+    "potentialAction": {
+      "@type": "SearchAction",
+      "target": "{{ site_root }}/search?q={search_term_string}",
+      "query-input": "required name=search_term_string"
+    }
+  }
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">

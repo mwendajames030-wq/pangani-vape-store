@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% from "_macros.html" import product_card, stars, price %}
-{% block title %}{{ title }} — Pangani &amp; Kilimani Vape Stores{% endblock %}
+{% block title %}{{ title }} — Pangani &amp; Kilimani Vape Stores Nairobi{% endblock %}
+{% block description %}{% if cat %}Buy {{ cat['name']|lower }} in Nairobi at Pangani &amp; Kilimani Vape Stores. 100% authentic stock, discounted prices in KSh, same-day delivery and pay on delivery.{% else %}Search results from Pangani &amp; Kilimani Vape Stores — authentic vapes and electronics delivered across Nairobi.{% endif %}{% endblock %}
+{% block og_title %}{{ title }} — Pangani &amp; Kilimani Vape Stores{% endblock %}
 
 {% block content %}
 

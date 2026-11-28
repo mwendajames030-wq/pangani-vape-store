@@ -41,6 +41,7 @@
         </a>
         <div>
           <a class="cart-name" href="{{ url_for('product_detail', product_id=item.id) }}">{{ item.name }}</a>
+          {% if item.variant_label %}<p class="dim small">Flavour: {{ item.variant_label }}</p>{% endif %}
           {% if item.brand %}<p class="dim small">{{ item.brand }}</p>{% endif %}
           {% if item.low_stock %}<p class="cart-warn">Only {{ item.stock }} left</p>{% endif %}
           <form method="post" action="{{ url_for('cart_remove', item_id=item.item_id) }}">

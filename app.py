@@ -509,13 +509,26 @@ CREATE TABLE IF NOT EXISTS addresses (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS product_variants (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    label      TEXT NOT NULL,
+    price      REAL NOT NULL,
+    stock      INTEGER NOT NULL DEFAULT 0,
+    sort       INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS cart_items (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id     INTEGER,
-    session_key TEXT,
-    product_id  INTEGER NOT NULL,
-    qty         INTEGER NOT NULL DEFAULT 1,
-    created_at  INTEGER NOT NULL DEFAULT 0
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER,
+    session_key   TEXT,
+    product_id    INTEGER NOT NULL,
+    variant_id    INTEGER,
+    variant_label TEXT,
+    qty           INTEGER NOT NULL DEFAULT 1,
+    created_at    INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -660,6 +673,297 @@ def ensure_user_columns(conn):
         conn.execute("UPDATE users SET email_verified = 1, phone_verified = 1")
 
 
+def ensure_variant_columns(conn):
+    """Add is_active / variant columns to databases created before variants."""
+    if IS_POSTGRES:
+        conn.execute("ALTER TABLE products ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1")
+        conn.execute("ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS variant_id INTEGER")
+        conn.execute("ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS variant_label TEXT")
+        return
+
+    pcols = {r["name"] for r in conn.execute("PRAGMA table_info(products)")}
+    if "is_active" not in pcols:
+        conn.execute("ALTER TABLE products ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1")
+    ccols = {r["name"] for r in conn.execute("PRAGMA table_info(cart_items)")}
+    if "variant_id" not in ccols:
+        conn.execute("ALTER TABLE cart_items ADD COLUMN variant_id INTEGER")
+    if "variant_label" not in ccols:
+        conn.execute("ALTER TABLE cart_items ADD COLUMN variant_label TEXT")
+
+
+# ================================================================ flavour families
+# One listing per device line. Every flavour becomes a variant with its own price,
+# so the grid stops repeating the same photo ten times.
+FAMILY_RULES = [
+    (r"^Elf ?[Bb]ar BC5000", "Elf Bar BC5000", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "The device that put Elf Bar on the map in Nairobi. 5000 puffs, mesh coil, Type-C charging. Every flavour below is in stock at the price shown."),
+    (r"^Elf ?[Bb]ar BC10000", "Elf Bar BC10000", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "10000 puffs with a battery and juice display. The bigger BC, for people done with 5000-puff devices."),
+    (r"^Elf ?[Bb]ar TE6000", "Elf Bar TE6000", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "6000 puffs, dual mesh, slim body. The quiet workhorse of the Elf Bar range."),
+    (r"^Elf ?[Bb]ar 600\b", "Elf Bar 600", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "The original 600-puff Elf Bar. Small, cheap, no charging — the way most people try a flavour first."),
+    (r"^Elf ?[Bb]ar Ice King Pro 40000", "Elf Bar Ice King Pro 40000", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "40000 puffs, dual mesh, five cooling levels and a full smart screen. The flagship of the Ice King line."),
+    (r"^Elf ?[Bb]ar Ice King 30000", "Elf Bar Ice King 30000", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "30000 puffs with a smart screen and adjustable cooling. Kenya's most requested high-capacity device."),
+    (r"^Elf ?[Bb]ar Trio", "Elf Bar Trio 40000", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "Three pods rotating in one body — 40000 puffs total. Switch flavour without carrying a second device."),
+    (r"^Elf ?[Bb]ar Raya D3 Pro 30000", "Elf Bar Raya D3 Pro 30000", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "30000 puffs, LED display, refined mouthpiece. The Pro version of the Raya D3."),
+    (r"^Elf ?[Bb]ar Raya D3 25000", "Elf Bar Raya D3 25000", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "25000 puffs with an LED display. A step up from the BC range in capacity and finish."),
+    (r"^Elf ?[Bb]ar E-Shisha", "Elf Bar E-Shisha 16000", "Elf Bar", "disposable-vapes", "images/elfbar.jpg",
+     "Shisha-style flavours in a 16000-puff device. Paan, rose and the tastes you actually find in Nairobi lounges."),
+
+    (r"^Lost Mary MT15000", "Lost Mary MT15000", "Lost Mary", "disposable-vapes", "images/lostmary.jpg",
+     "15000 puffs with juice and battery on screen. The MT body is the one most Lost Mary buyers pick."),
+    (r"^Lost Mary MT35000", "Lost Mary MT35000", "Lost Mary", "disposable-vapes", "images/lostmary.jpg",
+     "35000 puffs with normal and turbo modes plus a colour screen. The biggest MT."),
+    (r"^Lost Mary BM15000", "Lost Mary BM15000", "Lost Mary", "disposable-vapes", "images/lostmary.jpg",
+     "15000 puffs in the slimmer BM body. Pocketable, rechargeable, screen-equipped."),
+    (r"^Lost Mary BM5000", "Lost Mary BM5000", "Lost Mary", "disposable-vapes", "images/lostmary.jpg",
+     "The 5000-puff Lost Mary that started the following here. Compact, smooth draw, no screen."),
+    (r"^Lost Mary BM600", "Lost Mary BM600", "Lost Mary", "disposable-vapes", "images/lostmary.jpg",
+     "600 puffs, tiny body, big flavour. The cheapest way into the Lost Mary range."),
+    (r"^Lost Mary QM600", "Lost Mary QM600", "Lost Mary", "disposable-vapes", "images/lostmary.jpg",
+     "600 puffs in a square shell. Same draw as the BM600, different shape in the hand."),
+
+    (r"^Vuse Go 5000", "Vuse Go 5000", "Vuse", "disposable-vapes", "images/vuse.jpg",
+     "5000 puffs from the brand British American Tobacco built. Widely stocked, consistent, no surprises."),
+    (r"^Vuse Go 8000", "Vuse Go 8000", "Vuse", "disposable-vapes", "images/vuse.jpg",
+     "8000 puffs, rechargeable, with a screen. The bigger Vuse Go."),
+
+    (r"^SKE Crystal Plus 6000", "SKE Crystal Plus 6000", "SKE", "disposable-vapes", "images/onyx.jpg",
+     "6000 puffs with a rechargeable battery and a crystal-clear shell. The Plus is the one people reorder."),
+    (r"^SKE Crystal Bar 600", "SKE Crystal Bar 600", "SKE", "disposable-vapes", "images/onyx.jpg",
+     "The 600-puff Crystal Bar — the device that made SKE famous in Kenya."),
+    (r"^SKE Crystal 6000", "SKE Crystal 6000", "SKE", "disposable-vapes", "images/onyx.jpg",
+     "6000 puffs in the classic Crystal shell. Mesh coil, Type-C, no fuss."),
+    (r"^Crystal Prime 7000", "Crystal Prime 7000", "Crystal", "disposable-vapes", "images/onyx.jpg",
+     "7000 puffs, mesh coil, rechargeable. The Prime sits between the 6000 and the high-capacity devices."),
+
+    (r"^Hayati Pro Max 4000", "Hayati Pro Max 4000", "Hayati", "disposable-vapes", "images/onyx.jpg",
+     "4000 puffs with a mesh coil and a proper mouthpiece. Hayati's most popular Kenyan seller."),
+    (r"^Hayati Pro Ultra 15000", "Hayati Pro Ultra 15000", "Hayati", "disposable-vapes", "images/onyx.jpg",
+     "15000 puffs, dual mesh, screen. The Ultra is the Hayati for heavy vapers."),
+    (r"^Geek Bar Pulse X 25000", "Geek Bar Pulse X 25000", "Geek Bar", "disposable-vapes", "images/onyx.jpg",
+     "25000 puffs with a full-colour screen and dual mesh. The X is the top of the Pulse line."),
+    (r"^Geek Bar Pulse 15000", "Geek Bar Pulse 15000", "Geek Bar", "disposable-vapes", "images/onyx.jpg",
+     "15000 puffs, animated screen, two vaping modes. The device that made Geek Bar a household name."),
+    (r"^Oxbar G8000", "Oxbar G8000", "Oxbar", "disposable-vapes", "images/onyx.jpg",
+     "8000 puffs, mesh coil, rechargeable. Oxbar's mid-range workhorse."),
+    (r"^Oxbar Magic Maze", "Oxbar Magic Maze 12000", "Oxbar", "disposable-vapes", "images/onyx.jpg",
+     "12000 puffs with a screen and adjustable airflow. The Maze range is the one with the wilder flavours."),
+    (r"^RandM Tornado 9000", "RandM Tornado 9000", "RandM", "disposable-vapes", "images/vape_disposable.jpg",
+     "9000 puffs, RGB lights, mesh coil. Loud, cheap and everywhere in Nairobi."),
+    (r"^RandM Tornado 12000", "RandM Tornado 12000", "RandM", "disposable-vapes", "images/vape_disposable.jpg",
+     "12000 puffs with lights and a screen. The bigger Tornado."),
+    (r"^IVG 2400", "IVG 2400", "IVG", "disposable-vapes", "images/vape_disposable.jpg",
+     "Four pods rotating in one device, 2400 puffs total. The TPD-compliant IVG that still sells here."),
+
+    (r"^Velo ", "Velo Nicotine Pouches", "Velo", "nicotine-pouches", "images/pouch_velo.jpg",
+     "Tobacco-free nicotine pouches that sit under the lip. No smoke, no vapour, no smell. Strength is marked in dots — 3 is gentle, 6 is strong."),
+    (r"^Zyn ", "Zyn Nicotine Pouches", "Zyn", "nicotine-pouches", "images/pouch_zyn.jpg",
+     "The international standard in nicotine pouches. Slim, discreet, four-dot strength."),
+    (r"^Pablo ", "Pablo Nicotine Pouches", "Pablo", "nicotine-pouches", "images/pouch_pablo.jpg",
+     "High-strength pouches. Not a beginner tin — start with a lower dot rating if you are new to pouches."),
+    (r"^Garant ", "Garant Nicotine Pouches", "Garant", "nicotine-pouches", "images/pouch_garant.jpg",
+     "The bold end of the pouch shelf. Extreme strength, strong flavours, 20 pouches a tin."),
+
+    (r"^Nasty Juice", "Nasty Juice", "Nasty Juice", "e-liquids", "images/nasty_juice.jpg",
+     "Malaysian liquids with a cult following in Kenya. 60ml shortfills, thick flavour, no subtlety."),
+    (r"^Dinner Lady", "Dinner Lady", "Dinner Lady", "e-liquids", "images/midnight_tobacco.jpg",
+     "The British bakery-style liquids. Lemon Tart is the one that built the brand."),
+    (r"^IVG (?!2400)", "IVG E-Liquid", "IVG", "e-liquids", "images/mango_ice.jpg",
+     "60ml shortfills from one of the UK's biggest liquid houses. Fruit-forward and consistent."),
+    (r"^Vampire Vape", "Vampire Vape", "Vampire Vape", "e-liquids", "images/midnight_tobacco.jpg",
+     "Heisenberg, Pinkman, Black Jack — the UK classics that never really left the shelf."),
+    (r"^Pod Salt", "Pod Salt", "Pod Salt", "e-liquids", "images/mango_ice.jpg",
+     "20mg salt nicotine in 10ml bottles. Smooth on the throat, made for low-wattage pods."),
+]
+
+# Rows whose leftover name is not a flavour.
+GENERIC_LABELS = {
+    "Elf Bar BC5000 5000 Puffs": "Classic Mixed",
+    "Lost Mary BM5000 Disposable": "Classic Mixed",
+    "Nasty Juice 60ml": "Original 60ml",
+}
+
+
+def prune_merged_rows(conn):
+    """Delete re-seeded rows that belong to an already consolidated family."""
+    keepers = {}
+    for r in conn.execute("SELECT DISTINCT product_id FROM product_variants").fetchall():
+        keepers[r["product_id"]] = True
+    if not keepers:
+        return 0
+    rows = conn.execute("SELECT id, name FROM products").fetchall()
+    kept_names = {(r["name"] or "").split(" \u2014 ")[0] for r in rows if r["id"] in keepers}
+    removed = 0
+    for r in rows:
+        if r["id"] in keepers:
+            continue
+        for pattern, fam, _b, _s, _i, _d in FAMILY_RULES:
+            if fam in kept_names and re.match(pattern, r["name"] or ""):
+                refs = conn.execute(
+                    "SELECT (SELECT COUNT(*) FROM cart_items WHERE product_id = ?) + "
+                    "(SELECT COUNT(*) FROM order_items WHERE product_id = ?) + "
+                    "(SELECT COUNT(*) FROM reviews WHERE product_id = ?) AS c",
+                    (r["id"], r["id"], r["id"])).fetchone()["c"]
+                if not refs:
+                    conn.execute("DELETE FROM products WHERE id = ?", (r["id"],))
+                    removed += 1
+                break
+    return removed
+
+
+
+# Brand-specific art for vape lines that used to share one generic photo.
+BRAND_IMAGES = {
+    "Tugboat": "images/brand_tugboat.jpg",
+    "Happy Bar": "images/brand_happybar.jpg",
+    "Solo Bar": "images/brand_solobar.jpg",
+    "Yuoto": "images/brand_yuoto.jpg",
+    "Vapengin": "images/brand_vapengin.jpg",
+    "AAOK": "images/brand_aaok.jpg",
+    "KK Energy": "images/brand_kk.jpg",
+    "Vapeman": "images/brand_vapeman.jpg",
+    "RandM": "images/brand_randm.jpg",
+    "Vozol": "images/brand_vozol.jpg",
+    "Al Fakher": "images/brand_alfakher.jpg",
+    "Wotofo": "images/brand_wotofo.jpg",
+    "Elux": "images/brand_elux.jpg",
+    "Nasty Bar": "images/brand_nastybar.jpg",
+    "Smok": "images/brand_smok.jpg",
+    "Uwell": "images/brand_uwell.jpg",
+    "Vaporesso": "images/brand_vaporesso.jpg",
+    "Aspire": "images/brand_aspire.jpg",
+    "Innokin": "images/brand_innokin.jpg",
+    "Lost Vape": "images/brand_lostvape.jpg",
+    "RELX": "images/brand_relx.jpg",
+    "Voopoo": "images/brand_voopoo.jpg",
+    "Geekvape": "images/brand_geekvape.jpg",
+    "SKE": "images/brand_ske.jpg",
+    "Hayati": "images/brand_hayati.jpg",
+    "Geek Bar": "images/brand_geekbar.jpg",
+    "Oxbar": "images/brand_oxbar.jpg",
+    "Crystal": "images/brand_crystal.jpg",
+}
+
+LIQUID_IMAGES = {
+    "Pod Salt": "images/liq_podsalt.jpg",
+    "IVG": "images/liq_ivg.jpg",
+    "Nasty Juice": "images/liq_nasty.jpg",
+    "Just Juice": "images/liq_justjuice.jpg",
+    "Ultimate Puff": "images/liq_ultimate.jpg",
+    "Naked 100": "images/liq_naked.jpg",
+    "Dinner Lady": "images/liq_dinnerlady.jpg",
+    "Vampire Vape": "images/liq_vampire.jpg",
+    "Doozy Vape Co": "images/liq_doozy.jpg",
+    "Twelve Monkeys": "images/liq_twelve.jpg",
+    "Zeus Juice": "images/liq_zeus.jpg",
+    "Riot Squad": "images/liq_riot.jpg",
+    "Elfliq": "images/liq_elfliq.jpg",
+    "Maryliq": "images/liq_maryliq.jpg",
+    "Ohm Brew": "images/liq_ohmbrew.jpg",
+    "Bar Juice": "images/liq_barjuice.jpg",
+    "Reymont": "images/liq_reymont.jpg",
+}
+
+VAPE_SLUGS = ("disposable-vapes", "pod-systems", "coils-accessories")
+
+
+def apply_brand_images(conn):
+    """Give each vape brand its own card art instead of the shared generic shot."""
+    for brand, image in BRAND_IMAGES.items():
+        conn.execute(
+            "UPDATE products SET image = ? WHERE brand = ? AND image IN "
+            "('images/vape_disposable.jpg', 'images/vape_pod.jpg', 'images/vape_mod.jpg', "
+            "'images/onyx.jpg', 'images/vape_tank.jpg')",
+            (image, brand),
+        )
+    liquid_cat = conn.execute(
+        "SELECT id FROM categories WHERE slug = 'e-liquids'").fetchone()
+    if liquid_cat:
+        for brand, image in LIQUID_IMAGES.items():
+            conn.execute(
+                "UPDATE products SET image = ? WHERE brand = ? AND category_id = ?",
+                (image, brand, liquid_cat["id"]),
+            )
+
+
+def consolidate_catalogue(conn):
+    """Collapse each flavour family into one listing with priced variants."""
+    prune_merged_rows(conn)
+    cats = {r["slug"]: r["id"] for r in conn.execute("SELECT id, slug FROM categories").fetchall()}
+    rows = conn.execute("SELECT * FROM products").fetchall()
+    made = 0
+
+    for pattern, name, brand, slug, image, intro in FAMILY_RULES:
+        if slug not in cats:
+            continue
+        rx = re.compile(pattern)
+        members = [r for r in rows if rx.match(r["name"] or "")]
+        if len(members) < 2:
+            continue
+
+        keeper = min(members, key=lambda r: r["id"])
+        already = conn.execute(
+            "SELECT COUNT(*) AS c FROM product_variants WHERE product_id = ?", (keeper["id"],)
+        ).fetchone()["c"]
+        if already:
+            continue
+
+        priced = []
+        for m in members:
+            eff = float(m["effective_price"] or m["price"] or 0)
+            if m["is_flash"] and m["flash_price"] and int(m["flash_ends_at"] or 0) > now_ms():
+                eff = min(eff, float(m["flash_price"]))
+            label = GENERIC_LABELS.get(m["name"]) or rx.sub("", m["name"]).strip() or "Original"
+            label = re.sub(r"\s+", " ", label)
+            priced.append((label, round(eff, 2), int(m["stock"] or 0), m["id"]))
+
+        priced.sort(key=lambda t: (t[1], t[0]))
+        for i, (label, price, stock, _pid) in enumerate(priced):
+            conn.execute(
+                "INSERT INTO product_variants (product_id, label, price, stock, sort, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (keeper["id"], label, price, stock, i, now_ms()),
+            )
+
+        lo = min(t[1] for t in priced)
+        hi = max(t[1] for t in priced)
+        display = max(hi, round(lo * 1.25)) if hi <= lo else hi
+        total = sum(t[2] for t in priced)
+        lines = "\n".join(
+            "{}{} — KSh {:,}".format(label, " (sold out)" if stock <= 0 else "", int(round(price)))
+            for label, price, stock, _pid in priced
+        )
+        desc = (
+            intro
+            + "\n\nFlavours in stock (price each):\n"
+            + lines
+            + "\n\nPick your flavour above before adding to cart, "
+              "or message us on WhatsApp and we will set it up for you."
+        )
+
+        conn.execute(
+            "UPDATE products SET name = ?, brand = ?, category_id = ?, image = ?, "
+            "price = ?, effective_price = ?, compare_at_price = ?, stock = ?, description = ?, "
+            "is_active = 1, sold_count = ? WHERE id = ?",
+            ("{} — {} Flavours".format(name, len(priced)), brand, cats[slug], image,
+             display, lo, display, total, desc,
+             sum(int(m["sold_count"] or 0) for m in members), keeper["id"]),
+        )
+        for m in members:
+            if m["id"] != keeper["id"]:
+                conn.execute("UPDATE products SET is_active = 0 WHERE id = ?", (m["id"],))
+        made += 1
+
+    return made
+
+
 def init_db():
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     conn = get_db()
@@ -673,6 +977,7 @@ def init_db():
 
     ensure_admin_columns(conn)
     ensure_user_columns(conn)
+    ensure_variant_columns(conn)
     admin = conn.execute("SELECT * FROM admins WHERE username = ?", (ADMIN_USERNAME,)).fetchone()
     if admin is None:
         admin = conn.execute("SELECT * FROM admins WHERE email = ?", (ADMIN_EMAIL,)).fetchone()
@@ -703,6 +1008,8 @@ def init_db():
         seed_promos(conn)
     elif changed:
         bump_version(conn)
+    consolidate_catalogue(conn)
+    apply_brand_images(conn)
     conn.commit()
     conn.close()
 
@@ -819,7 +1126,9 @@ def fetch_products(conn, where="", params=(), order="p.id DESC", limit=None, off
     sql = "SELECT p.*, c.name AS category_name, c.slug AS category_slug FROM products p " \
           "LEFT JOIN categories c ON c.id = p.category_id"
     if where:
-        sql += " WHERE " + where
+        sql += " WHERE (" + where + ") AND p.is_active = 1"
+    else:
+        sql += " WHERE p.is_active = 1"
     sql += " ORDER BY " + order
     if limit:
         sql += " LIMIT ? OFFSET ?"
@@ -905,14 +1214,20 @@ def cart_rows(conn):
     user = current_user()
     if user:
         rows = conn.execute(
-            "SELECT ci.id AS item_id, ci.qty, p.* FROM cart_items ci "
-            "JOIN products p ON p.id = ci.product_id WHERE ci.user_id = ? ORDER BY ci.id DESC",
+            "SELECT ci.id AS item_id, ci.qty, ci.variant_label, "
+            "v.price AS variant_price, p.* FROM cart_items ci "
+            "JOIN products p ON p.id = ci.product_id "
+            "LEFT JOIN product_variants v ON v.id = ci.variant_id "
+            "WHERE ci.user_id = ? ORDER BY ci.id DESC",
             (user["id"],),
         ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT ci.id AS item_id, ci.qty, p.* FROM cart_items ci "
-            "JOIN products p ON p.id = ci.product_id WHERE ci.session_key = ? ORDER BY ci.id DESC",
+            "SELECT ci.id AS item_id, ci.qty, ci.variant_label, "
+            "v.price AS variant_price, p.* FROM cart_items ci "
+            "JOIN products p ON p.id = ci.product_id "
+            "LEFT JOIN product_variants v ON v.id = ci.variant_id "
+            "WHERE ci.session_key = ? ORDER BY ci.id DESC",
             (session_key(),),
         ).fetchall()
     items = []
@@ -920,6 +1235,9 @@ def cart_rows(conn):
         p = decorate(r)
         p["item_id"] = r["item_id"]
         p["qty"] = int(r["qty"])
+        if r["variant_price"] is not None:
+            p["effective_price"] = round(float(r["variant_price"]), 2)
+        p["variant_label"] = r["variant_label"]
         p["line_total"] = round(p["effective_price"] * p["qty"], 2)
         items.append(p)
     return items
@@ -1052,6 +1370,9 @@ def inject_globals():
         "free_over": FREE_SHIPPING_OVER,
         "statuses": ORDER_STATUSES,
         "now_ms": now_ms(),
+        "canonical": request.url_root.rstrip("/") + request.path,
+        "site_root": request.url_root.rstrip("/"),
+        "google_verification": os.environ.get("GOOGLE_SITE_VERIFICATION", ""),
     }
 
 
@@ -1195,7 +1516,7 @@ def listing(conn, category_id=None, q=None):
 def product_detail(product_id):
     conn = get_db()
     p = get_product(conn, product_id)
-    if not p:
+    if not p or not int(p.get("is_active") or 0):
         conn.close()
         abort(404)
 
@@ -1231,11 +1552,46 @@ def product_detail(product_id):
             specs = list(json.loads(p["specs"]).items())
         except (ValueError, AttributeError):
             specs = []
+    variants = conn.execute(
+        "SELECT * FROM product_variants WHERE product_id = ? ORDER BY sort, id", (product_id,)
+    ).fetchall()
     conn.close()
     return render_template(
         "product.html", p=p, reviews=reviews, dist=dist, related=related,
-        wishlisted=wishlisted, specs=specs,
+        wishlisted=wishlisted, specs=specs, variants=variants,
     )
+
+
+@app.route("/robots.txt")
+def robots_txt():
+    root = request.url_root.rstrip("/")
+    body = "User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /cart\n" \
+           "Disallow: /checkout\nDisallow: /account\n\nSitemap: {}/sitemap.xml\n".format(root)
+    return app.response_class(body, mimetype="text/plain")
+
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    conn = get_db()
+    root = request.url_root.rstrip("/")
+    urls = [(root + "/", "1.0", "daily")]
+    for c in conn.execute("SELECT slug FROM categories ORDER BY id").fetchall():
+        urls.append((root + "/c/" + c["slug"], "0.8", "daily"))
+    for r in conn.execute(
+        "SELECT id, updated_at FROM products WHERE is_active = 1 ORDER BY id"
+    ).fetchall():
+        urls.append((root + "/product/" + str(r["id"]), "0.7", "weekly"))
+    for path in ("/flash-sales", "/track"):
+        urls.append((root + path, "0.4", "weekly"))
+    conn.close()
+
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for loc, prio, freq in urls:
+        out.append("<url><loc>{}</loc><changefreq>{}</changefreq><priority>{}</priority></url>"
+                   .format(loc, freq, prio))
+    out.append("</urlset>")
+    return app.response_class("\n".join(out), mimetype="application/xml")
 
 
 @app.route("/flash-sales")
@@ -1460,6 +1816,7 @@ def cart_add(product_id):
         flash("Session expired. Try again.", "error")
         return redirect(url_for("cart"))
     qty = max(request.form.get("qty", type=int) or 1, 1)
+    variant_id = request.form.get("variant_id", type=int)
     conn = get_db()
     p = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
     if not p or p["stock"] <= 0:
@@ -1467,30 +1824,57 @@ def cart_add(product_id):
         flash("That item is out of stock.", "error")
         return redirect(url_for("product_detail", product_id=product_id))
 
+    variant_label = None
+    stock_left = p["stock"]
+    if variant_id:
+        v = conn.execute(
+            "SELECT * FROM product_variants WHERE id = ? AND product_id = ?",
+            (variant_id, product_id)).fetchone()
+        if not v:
+            conn.close()
+            flash("That flavour is no longer available.", "error")
+            return redirect(url_for("product_detail", product_id=product_id))
+        variant_label = v["label"]
+        stock_left = v["stock"]
+        if stock_left <= 0:
+            conn.close()
+            flash("That flavour just sold out. Pick another.", "error")
+            return redirect(url_for("product_detail", product_id=product_id))
+    elif p["stock"] <= 0:
+        conn.close()
+        flash("That item is out of stock.", "error")
+        return redirect(url_for("product_detail", product_id=product_id))
+
     user = current_user()
     if user:
         existing = conn.execute(
-            "SELECT * FROM cart_items WHERE user_id = ? AND product_id = ?",
-            (user["id"], product_id)).fetchone()
+            "SELECT * FROM cart_items WHERE user_id = ? AND product_id = ? "
+            "AND (variant_id IS ? OR variant_id = ?)",
+            (user["id"], product_id, variant_id, variant_id)).fetchone()
         if existing:
             conn.execute("UPDATE cart_items SET qty = MIN(qty + ?, ?) WHERE id = ?",
-                         (qty, p["stock"], existing["id"]))
+                         (qty, stock_left, existing["id"]))
         else:
             conn.execute(
-                "INSERT INTO cart_items (user_id, product_id, qty, created_at) VALUES (?, ?, ?, ?)",
-                (user["id"], product_id, min(qty, p["stock"]), now_ms()))
+                "INSERT INTO cart_items (user_id, product_id, variant_id, variant_label, qty, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (user["id"], product_id, variant_id, variant_label,
+                 min(qty, stock_left), now_ms()))
     else:
         key = session_key()
         existing = conn.execute(
-            "SELECT * FROM cart_items WHERE session_key = ? AND product_id = ?",
-            (key, product_id)).fetchone()
+            "SELECT * FROM cart_items WHERE session_key = ? AND product_id = ? "
+            "AND (variant_id IS ? OR variant_id = ?)",
+            (key, product_id, variant_id, variant_id)).fetchone()
         if existing:
             conn.execute("UPDATE cart_items SET qty = MIN(qty + ?, ?) WHERE id = ?",
-                         (qty, p["stock"], existing["id"]))
+                         (qty, stock_left, existing["id"]))
         else:
             conn.execute(
-                "INSERT INTO cart_items (session_key, product_id, qty, created_at) VALUES (?, ?, ?, ?)",
-                (key, product_id, min(qty, p["stock"]), now_ms()))
+                "INSERT INTO cart_items (session_key, product_id, variant_id, variant_label, qty, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (key, product_id, variant_id, variant_label,
+                 min(qty, stock_left), now_ms()))
     conn.commit()
     conn.close()
     flash("Added to cart.", "success")
@@ -1645,8 +2029,9 @@ def checkout():
             conn.execute(
                 "INSERT INTO order_items (order_id, product_id, name, image, unit_price, qty) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (order_id, item["id"], item["name"], item["image"],
-                 item["effective_price"], item["qty"]))
+                (order_id, item["id"],
+                 item["name"] + (" (" + item["variant_label"] + ")" if item.get("variant_label") else ""),
+                 item["image"], item["effective_price"], item["qty"]))
 
         conn.execute(
             "INSERT INTO order_events (order_id, status, note, created_at) VALUES (?, 'placed', ?, ?)",
@@ -3114,7 +3499,23 @@ def ensure_catalog(conn):
     old_vape = cats.get("vapes-liquids")
     inserted = changed = 0
 
+    # Families already collapsed into one listing must not be re-seeded.
+    merged = set()
+    for r in conn.execute(
+        "SELECT name FROM products WHERE id IN (SELECT DISTINCT product_id FROM product_variants)"
+    ).fetchall():
+        merged.add((r["name"] or "").split(" \u2014 ")[0])
+
+    def family_name(product_name):
+        for pattern, fam, _b, _s, _i, _d in FAMILY_RULES:
+            if re.match(pattern, product_name or ""):
+                return fam
+        return None
+
     for name, brand, cslug, price, sale, stock, rating, rcount, sold, featured in SEED_PRODUCTS:
+        fam = family_name(name)
+        if fam and fam in merged:
+            continue
         row = conn.execute(
             "SELECT id, image, category_id FROM products WHERE name = ?", (name,)
         ).fetchone()
