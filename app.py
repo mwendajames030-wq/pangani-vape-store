@@ -1,3 +1,4 @@
+import io
 import os
 import re
 import sys
@@ -673,6 +674,20 @@ def ensure_user_columns(conn):
         conn.execute("UPDATE users SET email_verified = 1, phone_verified = 1")
 
 
+def ensure_media_table(conn):
+    """Uploads live in the database so they survive an ephemeral disk."""
+    if IS_POSTGRES:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS media ("
+            "key TEXT PRIMARY KEY, mime TEXT, data BYTEA, created_at BIGINT)"
+        )
+    else:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS media ("
+            "key TEXT PRIMARY KEY, mime TEXT, data BLOB, created_at INTEGER)"
+        )
+
+
 def ensure_variant_columns(conn):
     """Add is_active / variant columns to databases created before variants."""
     if IS_POSTGRES:
@@ -978,6 +993,7 @@ def init_db():
     ensure_admin_columns(conn)
     ensure_user_columns(conn)
     ensure_variant_columns(conn)
+    ensure_media_table(conn)
     admin = conn.execute("SELECT * FROM admins WHERE username = ?", (ADMIN_USERNAME,)).fetchone()
     if admin is None:
         admin = conn.execute("SELECT * FROM admins WHERE email = ?", (ADMIN_EMAIL,)).fetchone()
@@ -1317,6 +1333,8 @@ def product_img(value):
         return ""
     if img.startswith(("http://", "https://", "/")):
         return img
+    if img.startswith("media:"):
+        return url_for("media_file", key=img.split(":", 1)[1])
     if img.startswith("images/"):
         return url_for("static", filename=img)
     if img.endswith(".svg") and not os.path.exists(os.path.join(UPLOAD_DIR, img)):
@@ -1560,6 +1578,18 @@ def product_detail(product_id):
         "product.html", p=p, reviews=reviews, dist=dist, related=related,
         wishlisted=wishlisted, specs=specs, variants=variants,
     )
+
+
+@app.route("/media/<key>")
+def media_file(key):
+    conn = get_db()
+    row = conn.execute("SELECT mime, data FROM media WHERE key = ?", (key,)).fetchone()
+    conn.close()
+    if not row:
+        abort(404)
+    resp = app.response_class(bytes(row["data"]), mimetype=row["mime"] or "image/jpeg")
+    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return resp
 
 
 @app.route("/robots.txt")
@@ -2312,7 +2342,8 @@ def is_real_image(stream):
     return False
 
 
-def save_image(file_storage):
+def save_image(file_storage, conn=None):
+    """Store an uploaded image. Returns a media key, a filename, or None."""
     if not file_storage or file_storage.filename == "":
         return None
     filename = secure_filename(file_storage.filename)
@@ -2320,6 +2351,7 @@ def save_image(file_storage):
         return None
     if not is_real_image(file_storage.stream):
         return None
+
     if PIL_AVAILABLE:
         try:
             file_storage.stream.seek(0)
@@ -2328,14 +2360,30 @@ def save_image(file_storage):
             file_storage.stream.seek(0)
             img = Image.open(file_storage.stream).convert("RGB")
             img.thumbnail((1400, 1400))
-            stored = "{}.jpg".format(uuid.uuid4().hex)
+            key = uuid.uuid4().hex
+            if conn is not None:
+                buf = io.BytesIO()
+                img.save(buf, "JPEG", quality=86, optimize=True)
+                conn.execute(
+                    "INSERT INTO media (key, mime, data, created_at) VALUES (?, ?, ?, ?)",
+                    (key, "image/jpeg", buf.getvalue(), now_ms()))
+                return "media:" + key
+            stored = "{}.jpg".format(key)
             img.save(os.path.join(UPLOAD_DIR, stored), "JPEG", quality=86, optimize=True)
             return stored
         except Exception:
             return None
+
     ext = filename.rsplit(".", 1)[1].lower()
     stored = "{}.{}".format(uuid.uuid4().hex, ext)
     file_storage.stream.seek(0)
+    if conn is not None:
+        data = file_storage.stream.read()
+        key = uuid.uuid4().hex
+        conn.execute(
+            "INSERT INTO media (key, mime, data, created_at) VALUES (?, ?, ?, ?)",
+            (key, "image/" + ext, data, now_ms()))
+        return "media:" + key
     file_storage.save(os.path.join(UPLOAD_DIR, stored))
     return stored
 
@@ -2451,7 +2499,7 @@ def admin_product_new():
     cats = get_categories(conn)
     conn.close()
     return render_template("admin/product_form.html", p=None, categories=cats,
-                           active="products", history=[])
+                           active="products", history=[], variant_text="")
 
 
 @app.route("/admin/products/<int:product_id>/edit", methods=["GET", "POST"])
@@ -2472,9 +2520,15 @@ def admin_product_edit(product_id):
         "SELECT * FROM price_history WHERE product_id = ? ORDER BY id DESC LIMIT 10",
         (product_id,)).fetchall()
     cats = get_categories(conn)
+    variants = conn.execute(
+        "SELECT * FROM product_variants WHERE product_id = ? ORDER BY sort, id",
+        (product_id,)).fetchall()
+    variant_text = "\n".join(
+        "{} | {} | {}".format(v["label"], int(round(v["price"])), v["stock"]) for v in variants)
     conn.close()
     return render_template("admin/product_form.html", p=decorate(row), categories=cats,
-                           active="products", history=history)
+                           active="products", history=history,
+                           variant_text=variant_text)
 
 
 def save_product_form(product_id):
@@ -2516,12 +2570,21 @@ def save_product_form(product_id):
         is_featured=1 if request.form.get("is_featured") == "on" else 0,
         updated_at=now_ms(),
     )
-    image = save_image(request.files.get("image"))
+    image = save_image(request.files.get("image"), conn)
+    image_url = request.form.get("image_url", "").strip()
+    if not image and image_url.startswith(("http://", "https://")):
+        image = image_url
+
+    variant_rows = parse_variant_lines(request.form.get("variants", ""))
 
     if product_id:
         old = conn.execute("SELECT price, image FROM products WHERE id = ?", (product_id,)).fetchone()
         if image:
-            delete_image(old["image"])
+            old_img = old["image"] or ""
+            if old_img.startswith("media:"):
+                conn.execute("DELETE FROM media WHERE key = ?", (old_img.split(":", 1)[1],))
+            else:
+                delete_image(old_img)
             data["image"] = image
         sets = ", ".join("{} = ?".format(k) for k in data)
         conn.execute("UPDATE products SET {} WHERE id = ?".format(sets),
@@ -2530,17 +2593,67 @@ def save_product_form(product_id):
             conn.execute(
                 "INSERT INTO price_history (product_id, old_price, new_price, changed_at) VALUES (?, ?, ?, ?)",
                 (product_id, old["price"], price, now_ms()))
+        if variant_rows:
+            conn.execute("DELETE FROM product_variants WHERE product_id = ?", (product_id,))
+            for i, (label, vprice, vstock) in enumerate(variant_rows):
+                conn.execute(
+                    "INSERT INTO product_variants (product_id, label, price, stock, sort, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (product_id, label, vprice, vstock, i, now_ms()))
+            low = min(v[1] for v in variant_rows)
+            high = max(v[1] for v in variant_rows)
+            conn.execute(
+                "UPDATE products SET effective_price = ?, compare_at_price = ? WHERE id = ?",
+                (low, max(high, low), product_id))
     else:
         data["image"] = image
         data["created_at"] = now_ms()
         keys = ", ".join(data.keys())
         marks = ", ".join("?" * len(data))
-        conn.execute("INSERT INTO products ({}) VALUES ({})".format(keys, marks), tuple(data.values()))
+        new_id = insert_id(
+            conn,
+            "INSERT INTO products ({}) VALUES ({})".format(keys, marks),
+            tuple(data.values()))
+        if variant_rows:
+            for i, (label, vprice, vstock) in enumerate(variant_rows):
+                conn.execute(
+                    "INSERT INTO product_variants (product_id, label, price, stock, sort, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (new_id, label, vprice, vstock, i, now_ms()))
+            low = min(v[1] for v in variant_rows)
+            high = max(v[1] for v in variant_rows)
+            conn.execute(
+                "UPDATE products SET effective_price = ?, compare_at_price = ? WHERE id = ?",
+                (low, max(high, low), new_id))
 
     bump_version(conn)
     conn.commit()
     conn.close()
     return True, "Product saved."
+
+
+def parse_variant_lines(raw):
+    """Parse 'Flavour | 2500 | 12' lines from the admin form."""
+    out = []
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) < 2:
+            continue
+        label = parts[0]
+        try:
+            price = float(parts[1].replace(",", ""))
+        except ValueError:
+            continue
+        try:
+            stock = int(parts[2]) if len(parts) > 2 and parts[2] else 0
+        except ValueError:
+            stock = 0
+        if label and price > 0:
+            out.append((label, price, max(stock, 0)))
+    return out
 
 
 @app.route("/admin/products/<int:product_id>/delete", methods=["POST"])
@@ -2551,7 +2664,12 @@ def admin_product_delete(product_id):
     conn = get_db()
     row = conn.execute("SELECT image FROM products WHERE id = ?", (product_id,)).fetchone()
     if row:
-        delete_image(row["image"])
+        img = row["image"] or ""
+        if img.startswith("media:"):
+            conn.execute("DELETE FROM media WHERE key = ?", (img.split(":", 1)[1],))
+        else:
+            delete_image(img)
+        conn.execute("DELETE FROM product_variants WHERE product_id = ?", (product_id,))
         conn.execute("DELETE FROM products WHERE id = ?", (product_id,))
         bump_version(conn)
         conn.commit()

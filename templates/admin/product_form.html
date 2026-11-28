@@ -70,8 +70,23 @@
 
     <h2 class="panel-title">Media</h2>
     <label class="field">
-      <span class="field-label">Product image (JPG/PNG/WEBP, max 5 MB)</span>
+      <span class="field-label">Upload image (JPG/PNG/WEBP, max 5 MB)</span>
       <input class="input file-input" type="file" name="image" accept="image/*">
+      <span class="field-hint">Resized to 1400px and stored in the database, so it survives redeploys.</span>
+    </label>
+    <label class="field">
+      <span class="field-label">…or paste an image URL</span>
+      <input class="input" type="url" name="image_url" placeholder="https://example.com/photo.jpg"
+             value="{{ p.image if p and p.image and p.image.startswith('http') else '' }}">
+    </label>
+
+    <h2 class="panel-title">Flavours &amp; variants</h2>
+    <label class="field">
+      <span class="field-label">One line per flavour — <code>Flavour | Price | Stock</code></span>
+      <textarea class="input textarea mono" name="variants" rows="6"
+                placeholder="Blue Razz Ice | 2500 | 20&#10;Watermelon Ice | 2500 | 15">{{ variant_text }}</textarea>
+      <span class="field-hint">Leave blank for a single-flavour product. Saving replaces the whole list.
+        The cheapest flavour becomes the “from” price on the card.</span>
     </label>
 
     <label class="check">
@@ -89,6 +104,14 @@
     <section class="panel">
       <h2 class="panel-title">Current Image</h2>
       <img class="preview-img" src="{{ product_img(p.image) }}" alt="">
+    </section>
+    {% endif %}
+
+    {% if variant_text %}
+    <section class="panel">
+      <h2 class="panel-title">Flavours live now</h2>
+      <div class="kv"><span>Count</span><strong>{{ variant_text.split('\n')|length }}</strong></div>
+      <p class="dim small">Edit them in the form — one line each.</p>
     </section>
     {% endif %}
 
