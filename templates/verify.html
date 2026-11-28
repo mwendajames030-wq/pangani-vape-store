@@ -6,7 +6,7 @@
 <div class="auth-layout">
   <div class="auth-aside">
     <h2>One code. That's it.</h2>
-    <p>We verify every account so one person cannot run several profiles and abuse delivery or coupons.</p>
+    <p>Every account is tied to a real email address so orders, receipts and delivery updates reach the right person.</p>
     <ul class="auth-list">
       <li>Codes expire after 10 minutes</li>
       <li>Five attempts per code</li>
@@ -18,22 +18,21 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
     <h1 class="auth-title">Verify Your Account</h1>
-    <p class="dim small">
-      {% if channel == 'sms' %}
-        Code sent by SMS to <strong>{{ masked }}</strong>.
-      {% elif channel == 'email' %}
-        Code sent to <strong>{{ masked }}</strong>.
-      {% else %}
-        Development mode — no SMS or email provider configured.
-      {% endif %}
+
+    {% if not configured %}
+    <p class="form-error">
+      Email delivery is not switched on yet. Message us on WhatsApp at
+      <a class="gold-link" href="https://wa.me/254791563876">+254 791 563 876</a>
+      and we will activate your account.
     </p>
+    {% elif channel == 'sms' %}
+    <p class="dim small">Code sent by SMS to <strong>{{ masked }}</strong>.</p>
+    {% else %}
+    <p class="dim small">Code sent to <strong>{{ masked }}</strong>. Check spam if it is not there in a minute.</p>
+    {% endif %}
 
     {% if error %}
     <p class="form-error">{{ error }}</p>
-    {% endif %}
-
-    {% if dev_code %}
-    <p class="dim small">Your code: <strong class="gold-text">{{ dev_code }}</strong></p>
     {% endif %}
 
     <label class="field">

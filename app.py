@@ -53,16 +53,16 @@ SMTP_PORT = int(os.environ.get("PANGA_SMTP_PORT", "587") or 587)
 SMTP_USER = os.environ.get("PANGA_SMTP_USER", "").strip()
 SMTP_PASS = os.environ.get("PANGA_SMTP_PASS", "")
 MAIL_FROM = os.environ.get("PANGA_MAIL_FROM", SMTP_USER or "no-reply@pangani.store")
+MAIL_REPLY_TO = os.environ.get("PANGA_REPLY_TO", "support@pangani.store")
 AT_USERNAME = os.environ.get("AT_USERNAME", "").strip()
 AT_API_KEY = os.environ.get("AT_API_KEY", "").strip()
 AT_SENDER = os.environ.get("AT_SENDER", "").strip()
 
 EMAIL_READY = bool(RESEND_API_KEY or (SMTP_HOST and SMTP_USER))
 SMS_READY = bool(AT_USERNAME and AT_API_KEY)
-VERIFY_CHANNEL = "sms" if SMS_READY else "email" if EMAIL_READY else "dev"
-REQUIRE_VERIFICATION = os.environ.get(
-    "PANGA_REQUIRE_VERIFICATION", "1" if VERIFY_CHANNEL != "dev" else "0"
-) == "1"
+VERIFY_CHANNEL = "email" if EMAIL_READY else "sms" if SMS_READY else "none"
+REQUIRE_VERIFICATION = os.environ.get("PANGA_REQUIRE_VERIFICATION", "1") == "1"
+DEV_SHOW_CODE = os.environ.get("PANGA_DEV_SHOW_CODE", "0") == "1"
 CODE_TTL_MS = 10 * 60 * 1000
 MAX_CODE_ATTEMPTS = 5
 
@@ -210,24 +210,155 @@ def now_ms():
     return int(time.time() * 1000)
 
 
-def normalise_phone(raw):
-    """Return a Kenyan number as 2547XXXXXXXX, or "" when unusable."""
-    digits = re.sub(r"\D", "", raw or "")
-    if digits.startswith("254") and len(digits) == 12:
+def normalise_phone(raw, default_country="254"):
+    """Return an E.164 number without the plus sign, or "" when unusable.
+
+    Numbers written in local Kenyan form (07xx / 01xx / 7xx / 1xx) are
+    expanded with the default country code. Anything already international
+    is kept as it is, so customers in other countries verify fine.
+    """
+    text = (raw or "").strip()
+    has_plus = text.startswith("+") or text.startswith("00")
+    digits = re.sub(r"\D", "", text)
+    if text.startswith("00"):
+        digits = digits[2:]
+
+    if not has_plus:
+        if digits.startswith(default_country) and len(digits) == len(default_country) + 9:
+            return digits
+        if digits.startswith("0") and len(digits) == 10:
+            digits = default_country + digits[1:]
+        elif digits.startswith(("7", "1")) and len(digits) == 9:
+            digits = default_country + digits
+
+    # E.164 allows 8 to 15 digits; national trunk zeros are stripped.
+    digits = digits.lstrip("0")
+    if 8 <= len(digits) <= 15:
         return digits
-    if digits.startswith("0") and len(digits) == 10:
-        return "254" + digits[1:]
-    if digits.startswith(("7", "1")) and len(digits) == 9:
-        return "254" + digits
     return ""
 
 
+def build_verification_email(code, name=""):
+    """Return (subject, plain_text, html) for the verification email."""
+    subject = "{} is your Pangani verification code".format(code)
+    greeting = "Hi {},".format(name.split()[0]) if name else "Hi,"
+    text = (
+        "{greeting}\n\n"
+        "Your verification code is {code}\n\n"
+        "Enter it on the verification page to activate your account. "
+        "It expires in 10 minutes.\n\n"
+        "If you did not create an account, ignore this email.\n\n"
+        "Pangani & Kilimani Vape Stores\n"
+        "WhatsApp / calls: +254 791 563 876\n"
+    ).format(greeting=greeting, code=code)
+
+    html = """<!DOCTYPE html>
+<html><body style="margin:0;padding:0;background:#050505;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+       style="background:#050505;padding:32px 12px;">
+  <tr><td align="center">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+           style="max-width:520px;background:#121212;border:1px solid #2a2a2a;
+                  border-radius:14px;padding:32px 28px;
+                  font-family:Inter,Helvetica,Arial,sans-serif;">
+      <tr><td style="padding-bottom:18px;">
+        <div style="font-size:12px;letter-spacing:0.28em;color:#8a8578;
+                    text-transform:uppercase;">Pangani &amp; Kilimani</div>
+        <div style="font-size:11px;letter-spacing:0.18em;color:#d4af37;
+                    text-transform:uppercase;padding-top:4px;">Vape Stores</div>
+      </td></tr>
+      <tr><td style="color:#f2efe6;font-size:16px;line-height:1.6;
+                     padding-bottom:10px;">{greeting}</td></tr>
+      <tr><td style="color:#a8a49a;font-size:14px;line-height:1.6;
+                     padding-bottom:22px;">
+        Use the code below to verify your account.
+      </td></tr>
+      <tr><td align="center" style="padding-bottom:22px;">
+        <div style="display:inline-block;padding:16px 28px;border:1px solid #d4af37;
+                    border-radius:12px;background:#0b0b0b;color:#d4af37;
+                    font-size:34px;font-weight:700;letter-spacing:0.34em;
+                    font-family:'Courier New',monospace;">{code}</div>
+      </td></tr>
+      <tr><td style="color:#a8a49a;font-size:13px;line-height:1.7;
+                     padding-bottom:6px;">
+        The code expires in <strong style="color:#f2efe6;">10 minutes</strong>
+        and can be used once.
+      </td></tr>
+      <tr><td style="color:#7d796f;font-size:12px;line-height:1.7;
+                     padding-bottom:20px;">
+        If you did not create this account, ignore this email — nothing happens.
+      </td></tr>
+      <tr><td style="border-top:1px solid #242424;padding-top:18px;
+                     color:#8a8578;font-size:12px;line-height:1.7;">
+        Need help? WhatsApp or call
+        <a href="https://wa.me/254791563876"
+           style="color:#d4af37;text-decoration:none;">+254 791 563 876</a>.
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
+</body></html>""".format(greeting=greeting, code=code)
+    return subject, text, html
+
+
+def _smtp_send(to, subject, text, html):
+    import smtplib
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+    from email.utils import formataddr, formatdate, make_msgid
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = formataddr(("Pangani & Kilimani Vape Stores", MAIL_FROM))
+    msg["To"] = to
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=MAIL_FROM.split("@")[-1] or "pangani.store")
+    msg.attach(MIMEText(text, "plain", "utf-8"))
+    msg.attach(MIMEText(html, "html", "utf-8"))
+
+    if SMTP_PORT == 465:
+        smtp = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=25)
+    else:
+        smtp = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=25)
+    try:
+        smtp.ehlo()
+        if SMTP_PORT != 465:
+            smtp.starttls()
+            smtp.ehlo()
+        smtp.login(SMTP_USER, SMTP_PASS)
+        smtp.sendmail(MAIL_FROM, [to], msg.as_string())
+    finally:
+        try:
+            smtp.quit()
+        except Exception:
+            pass
+
+
+def _resend_send(to, subject, text, html):
+    payload = json.dumps({
+        "from": "Pangani & Kilimani Vape Stores <{}>".format(MAIL_FROM),
+        "to": [to],
+        "subject": subject,
+        "text": text,
+        "html": html,
+        "reply_to": MAIL_REPLY_TO,
+    }).encode()
+    req = urllib.request.Request(
+        "https://api.resend.com/emails", data=payload,
+        headers={"Authorization": "Bearer " + RESEND_API_KEY,
+                 "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        if not 200 <= resp.status < 300:
+            raise RuntimeError("Resend returned {}".format(resp.status))
+
+
 def send_verification_code(channel, destination, code, name=""):
-    """Send a 6-digit code. Returns (ok, error_message)."""
+    """Deliver a 6-digit code. Returns (ok, error_message)."""
     if channel == "sms":
         if not SMS_READY:
-            print("[verify] SMS not configured. Code for {}: {}".format(destination, code))
-            return True, ""
+            print("[verify] SMS provider not configured; code not sent to +{}".format(destination))
+            return False, "SMS delivery is not configured"
         body = "Pangani & Kilimani: your code is {}. Valid 10 minutes.".format(code)
         data = urllib.parse.urlencode({
             "username": AT_USERNAME, "to": "+" + destination,
@@ -239,49 +370,29 @@ def send_verification_code(channel, destination, code, name=""):
                      "Content-Type": "application/x-www-form-urlencoded"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=25) as resp:
                 return 200 <= resp.status < 300, ""
         except Exception as exc:
             return False, str(exc)
 
-    if channel == "email":
-        subject = "Your Pangani verification code"
-        text = "Hi {},\n\nYour verification code is {}. It expires in 10 minutes.\n\nPangani & Kilimani Vape Stores".format(
-            name or "there", code)
-        if RESEND_API_KEY:
-            payload = json.dumps({
-                "from": MAIL_FROM, "to": [destination],
-                "subject": subject, "text": text,
-            }).encode()
-            req = urllib.request.Request(
-                "https://api.resend.com/emails", data=payload,
-                headers={"Authorization": "Bearer " + RESEND_API_KEY,
-                         "Content-Type": "application/json"},
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=20) as resp:
-                    return 200 <= resp.status < 300, ""
-            except Exception as exc:
-                return False, str(exc)
-        if SMTP_HOST and SMTP_USER:
-            import smtplib
-            from email.mime.text import MIMEText
+    subject, text, html = build_verification_email(code, name)
 
-            msg = MIMEText(text)
-            msg["Subject"] = subject
-            msg["From"] = MAIL_FROM
-            msg["To"] = destination
-            try:
-                with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
-                    smtp.starttls()
-                    smtp.login(SMTP_USER, SMTP_PASS)
-                    smtp.sendmail(MAIL_FROM, [destination], msg.as_string())
-                return True, ""
-            except Exception as exc:
-                return False, str(exc)
+    if RESEND_API_KEY:
+        try:
+            _resend_send(destination, subject, text, html)
+            return True, ""
+        except Exception as exc:
+            return False, str(exc)
 
-    print("[verify] DEV mode. Code for {}: {}".format(destination, code))
-    return True, ""
+    if SMTP_HOST and SMTP_USER:
+        try:
+            _smtp_send(destination, subject, text, html)
+            return True, ""
+        except Exception as exc:
+            return False, str(exc)
+
+    print("[verify] No email provider configured; code not sent to {}".format(destination))
+    return False, "Email delivery is not configured"
 
 
 def issue_verification(conn, user_id, name, email, phone, channel=None):
@@ -1278,11 +1389,10 @@ def verify_account():
     channel = row["verify_channel"] or VERIFY_CHANNEL
     destination = row["phone_norm"] if channel == "sms" else row["email"]
     masked = mask_phone(destination) if channel == "sms" else mask_email(destination)
-    dev_code = row["verify_code"] if channel == "dev" else None
     conn.close()
     return render_template(
         "verify.html", user=row, error=error, channel=channel,
-        masked=masked, dev_code=dev_code,
+        masked=masked, configured=EMAIL_READY or SMS_READY,
     )
 
 
